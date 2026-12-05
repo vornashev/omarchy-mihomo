@@ -15,6 +15,7 @@ Item {
   property var settings: ({})
   property bool panelVisible: false
   onPanelVisibleChanged: {
+    if (panelVisible) probeRuntime()
     if (connected) subscribe()
     if (!panelVisible) traffic = { up: 0, down: 0 }
   }
@@ -206,7 +207,7 @@ Item {
 
   // Theme switches push new colors into Color; re-read ours alongside.
   Connections {
-    target: Color
+    target: Commons.Color
     function onAccentChanged() { colorsFile.reload() }
     function onBackgroundChanged() { colorsFile.reload() }
   }
@@ -331,10 +332,48 @@ Item {
 
   // ---------------------------------------------------------------- helpers
 
+  readonly property string installerPath: Quickshell.env("HOME") + "/.config/omarchy/plugins/vornashev.omarchy-mihomo/packaging/install.sh"
+  readonly property bool customSocket: !!(settings && settings.socketPath)
+  property string releaseAction: "start"
+  readonly property bool needsRelease: !customSocket && (releaseAction === "install" || releaseAction === "update")
+  readonly property bool runtimeBusy: runtimeAction.running || runtimeProbe.running
+  readonly property string runtimeLabel: MihomoI18n.t(needsRelease ? (releaseAction === "install" ? "installRuntime" : "updateRuntime") : "startDaemon")
+  property string runtimeError: ""
+
+  function probeRuntime() {
+    if (!customSocket && !runtimeBusy) runtimeProbe.running = true
+  }
+
+  Process {
+    id: runtimeProbe
+    command: ["bash", root.installerPath, "--release-status"]
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (["install", "update", "start"].indexOf(line) >= 0) root.releaseAction = line
+      }
+    }
+    // A package or a local development copy may only contain the QML files.
+    onExited: function(code) { if (code !== 0) root.releaseAction = "start" }
+  }
+
+  Process {
+    id: runtimeAction
+    property string detail: ""
+    stderr: SplitParser { onRead: function(line) { if (line.trim()) runtimeAction.detail = line.trim() } }
+    onExited: function(code) {
+      if (code !== 0) root.runtimeError = detail || MihomoI18n.t("runtimeFailed").arg(code)
+      Qt.callLater(root.probeRuntime)
+      retry.interval = 500
+      if (!sock.connected) retry.restart()
+    }
+  }
+
   function startDaemon() {
-    Quickshell.execDetached(["systemctl", "--user", "start", "omarchy-mihomod.service"])
-    retry.interval = 500
-    retry.restart()
+    if (runtimeBusy) return
+    runtimeError = ""
+    runtimeAction.detail = ""
+    runtimeAction.exec(needsRelease ? ["bash", installerPath, "--release"]
+                                   : ["systemctl", "--user", "start", "omarchy-mihomod.service"])
   }
 
   function formatBytes(n) {

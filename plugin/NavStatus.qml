@@ -55,7 +55,7 @@ Item {
     switch (stateKey) {
     case "disconnected":
       return [row(Icons.unplug, MihomoI18n.t("navDaemonDown"), red), row(Icons.statusUnknown, MihomoI18n.t("navStateUnknown"), faintColor),
-        row(Icons.terminal, MihomoI18n.t("startDaemon"), Commons.Color.accent, "daemon")]
+        row(Icons.terminal, service && service.runtimeLabel || MihomoI18n.t("startDaemon"), Commons.Color.accent, service && service.runtimeBusy ? "" : "daemon")]
     case "downloading":
       var detail = operation ? operation.detail : ""
       if (operation && operation.downloaded > 0) {

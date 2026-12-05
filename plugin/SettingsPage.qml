@@ -131,6 +131,14 @@ Item {
     width: parent.width - Style.space(8)
     spacing: Style.space(16)
 
+    Banner {
+      width: parent.width
+      visible: !!root.svc && root.svc.releaseAction === "update" && !!root.svc.needsRelease
+      text: root.svc && root.svc.runtimeError || MihomoI18n.t("runtimeHint")
+      action: visible && !root.svc.runtimeBusy ? MihomoI18n.t("updateRuntime") : ""
+      onActionClicked: root.svc.startDaemon()
+    }
+
     IssueList { width: parent.width; svc: root.svc; only: ["other_core", "core_no_caps", "tun_failed", "core_stopped"] }
 
     // Which window each mouse button opens on the bar icon.

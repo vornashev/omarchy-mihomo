@@ -1,0 +1,59 @@
+name: Linux release binaries
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p omm-cli -p omm-daemon
+      - run: tests/release-runtime.sh
+      - name: Verify the tag and stage native executables
+        run: |
+          version=$(jq -er .version manifest.json)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]]
+          mkdir dist
+          for bin in omm omarchy-mihomod; do
+            [[ "$(target/release/$bin --version)" == "$bin $version" ]]
+            cp "target/release/$bin" "dist/$bin-linux-$(uname -m)"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.runner }}
+          path: dist/*
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-*
+          merge-multiple: true
+          path: dist
+      - name: Attach both architectures to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for arch in x86_64 aarch64; do
+            for bin in omm omarchy-mihomod; do
+              test -s "dist/$bin-linux-$arch"
+            done
+          done
+          if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            [[ "$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]]
+            gh release upload "$GITHUB_REF_NAME" dist/* -R "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* -R "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes
+          fi

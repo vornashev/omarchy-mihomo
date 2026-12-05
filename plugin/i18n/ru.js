@@ -549,6 +549,10 @@ var strings = {
   trafficSettingsSize: "%1 записей · %2", trafficClear: "Очистить", trafficCleared: "Статистика трафика очищена",
 
   daemonDown: "Демон omarchy-mihomo не запущен",
+  installRuntime: "Установить демон",
+  updateRuntime: "Обновить демон",
+  runtimeHint: "Скачать бинарники релиза с GitHub, проверить SHA-256 и запустить пользовательскую службу.",
+  runtimeFailed: "Ошибка установки (код %1).",
   daemonHint: "systemctl --user start omarchy-mihomod",
   startDaemon: "Запустить",
   noDaemon: "нет демона",

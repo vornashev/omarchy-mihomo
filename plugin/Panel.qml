@@ -454,12 +454,21 @@ Panel {
       // Daemon not reachable: one clear action instead of empty pages.
       Column {
         visible: !svc.connected
+        width: parent.width
         anchors.centerIn: parent
         spacing: Style.space(12)
         Txt { anchors.horizontalCenter: parent.horizontalCenter; text: Icons.shieldOff; faint: true; font.pixelSize: Style.font.displayLarge }
         Txt { anchors.horizontalCenter: parent.horizontalCenter; text: MihomoI18n.t("daemonDown"); bold: true }
-        Txt { anchors.horizontalCenter: parent.horizontalCenter; text: MihomoI18n.t("daemonHint"); dim: true; font.pixelSize: Style.font.body }
-        Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; icon: Icons.refresh; text: MihomoI18n.t("startDaemon"); onClicked: svc.startDaemon() }
+        Txt {
+          width: parent.width
+          horizontalAlignment: Text.AlignHCenter
+          wrapMode: Text.Wrap
+          textFormat: Text.PlainText
+          text: svc.runtimeError || MihomoI18n.t(svc.needsRelease ? "runtimeHint" : "daemonHint")
+          dim: true
+          font.pixelSize: Style.font.body
+        }
+        Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; icon: Icons.refresh; text: svc.runtimeLabel; enabled: !svc.runtimeBusy; busy: svc.runtimeBusy; onClicked: svc.startDaemon() }
       }
 
       Loader {

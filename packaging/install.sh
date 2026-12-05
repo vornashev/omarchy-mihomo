@@ -22,6 +22,8 @@
 # entry renamed, keeping the settings.
 #
 # Options:
+#   --release      install verified Linux release assets for the widget
+#   --release-status  report install, update or start without changing anything
 #   --yes          do not ask; skip steps that need sudo (setcap)
 #   --setcap       grant TUN capabilities without asking (uses sudo)
 #   --no-plugin    leave the bar alone
@@ -49,16 +51,19 @@ git_plugin=0
 core_bin="$HOME/.local/lib/omarchy-mihomo/mihomo"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-mihomo"
 
+marker="$(dirname "$core_bin")/native-release"
+release=0
 yes=0 setcap=ask plugin=1 upgrade_core=0 uninstall=0 purge=0
 for arg in "$@"; do
   case "$arg" in
+    --release|--release-status) release=$arg; yes=1; plugin=0 ;;
     --yes) yes=1 ;;
     --setcap) setcap=yes ;;
     --no-plugin) plugin=0 ;;
     --upgrade-core) upgrade_core=1 ;;
     --uninstall) uninstall=1 ;;
     --purge) purge=1 ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '/^# Options:/,/^set -/ { /^#/p; }' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -72,6 +77,42 @@ ask() {
   [[ $answer == [yY]* ]]
 }
 
+# Existing package/source installations retain their own update mechanism.
+release_state() {
+  if [[ -f $marker ]]; then
+    if [[ $(cat "$marker") == "$version" && -x $bin_dir/omm && -x $bin_dir/omarchy-mihomod &&
+          -f $unit_dir/omarchy-mihomod.service && -f $unit_dir/omarchy-mihomo-core.service ]]; then
+      echo start
+    else
+      echo update
+    fi
+  else
+    local load_state
+    load_state=$(systemctl --user show -p LoadState --value omarchy-mihomod.service) || [[ $load_state == not-found ]] || return 1
+    if [[ $load_state == not-found ]]; then echo install; else echo start; fi
+  fi
+}
+
+if [[ $release != 0 ]]; then
+  [[ $# == 1 ]] || { echo "Use the release option on its own" >&2; exit 2; }
+  [[ $packaged == 0 ]] || { echo "Use a marketplace checkout for release binaries" >&2; exit 1; }
+  version=$(jq -er .version "$repo/manifest.json")
+  if [[ $release == --release-status ]]; then release_state; exit; fi
+  mkdir -p "$(dirname "$marker")"
+  exec 9>"$marker.lock"
+  flock -n 9 || { echo "Another installation is running" >&2; exit 1; }
+  state=$(release_state)
+  if [[ $state == start ]]; then
+    systemctl --user start omarchy-mihomod.service
+    exit
+  fi
+  if [[ $state == install ]]; then
+    for existing in "$bin_dir/omm" "$bin_dir/omarchy-mihomod" "$unit_dir/omarchy-mihomod.service" "$unit_dir/omarchy-mihomo-core.service"; do
+      [[ ! -e $existing && ! -L $existing ]] || { echo "Existing installation at $existing" >&2; exit 1; }
+    done
+  fi
+fi
+
 if [[ $uninstall == 1 ]]; then
   say "stopping services"
   systemctl --user disable --now omarchy-mihomo-core.service omarchy-mihomod.service 2>/dev/null || true
@@ -79,7 +120,7 @@ if [[ $uninstall == 1 ]]; then
   systemctl --user daemon-reload
   # The package's own files go with pacman -R.
   [[ $packaged == 1 ]] || rm -f "$bin_dir/omm" "$bin_dir/omarchy-mihomod"
-  rm -f "$core_bin" "$(dirname "$core_bin")/mihomo.prev"
+  rm -f "$core_bin" "$(dirname "$core_bin")/mihomo.prev" "$marker"
   if [[ -e $plugin_dir || -L $plugin_dir ]]; then
     say "removing the shell plugin"
     omarchy plugin disable "$plugin_id" >/dev/null 2>&1 || true
@@ -108,23 +149,36 @@ if [[ $packaged == 1 ]]; then
       rm -f "$old"
     fi
   done
+  rm -f "$marker"
   systemctl --user daemon-reload
 else
-  cargo=$(command -v cargo 2>/dev/null || true)
-  [[ -x $HOME/.cargo/bin/cargo ]] && cargo="$HOME/.cargo/bin/cargo"
-  [[ -n $cargo ]] || { echo "cargo not found (install rustup)" >&2; exit 1; }
+  if [[ $release == --release ]]; then
+    mkdir -p "$bin_dir"
+    stage=$(mktemp -d "$bin_dir/.omm-release.XXXXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    "$repo/packaging/fetch-release.sh" "$version" "$stage"
+    # Both files have passed their digest and version checks. Same-filesystem
+    # renames also work while the previous daemon is running.
+    echo pending > "$marker"
+    for bin in omm omarchy-mihomod; do mv -fT "$stage/$bin" "$bin_dir/$bin"; done
+  else
+    cargo=$(command -v cargo 2>/dev/null || true)
+    [[ -x $HOME/.cargo/bin/cargo ]] && cargo="$HOME/.cargo/bin/cargo"
+    [[ -n $cargo ]] || { echo "cargo not found (install rustup)" >&2; exit 1; }
 
-  # Building inside ~/.config/omarchy/plugins would leave gigabytes there.
-  target_dir="$repo/target"
-  [[ $repo == "$HOME/.config/omarchy/plugins/"* ]] && target_dir="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-mihomo/target"
-  target_dir="${CARGO_TARGET_DIR:-$target_dir}"
+    # Building inside ~/.config/omarchy/plugins would leave gigabytes there.
+    target_dir="$repo/target"
+    [[ $repo == "$HOME/.config/omarchy/plugins/"* ]] && target_dir="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-mihomo/target"
+    target_dir="${CARGO_TARGET_DIR:-$target_dir}"
 
-  say "building (release)"
-  CARGO_TARGET_DIR="$target_dir" "$cargo" build --release --locked --manifest-path "$repo/Cargo.toml" -p omm-daemon -p omm-cli
+    say "building (release)"
+    CARGO_TARGET_DIR="$target_dir" "$cargo" build --release --locked --manifest-path "$repo/Cargo.toml" -p omm-daemon -p omm-cli
 
-  say "installing binaries to $bin_dir"
-  install -Dm755 "$target_dir/release/omm" "$bin_dir/omm"
-  install -Dm755 "$target_dir/release/omarchy-mihomod" "$bin_dir/omarchy-mihomod"
+    say "installing binaries to $bin_dir"
+    install -Dm755 "$target_dir/release/omm" "$bin_dir/omm"
+    install -Dm755 "$target_dir/release/omarchy-mihomod" "$bin_dir/omarchy-mihomod"
+    rm -f "$marker"
+  fi
 
   say "installing services"
   install -Dm644 "$repo/packaging/systemd/omarchy-mihomod.service" "$unit_dir/omarchy-mihomod.service"
@@ -133,7 +187,9 @@ else
 fi
 omm="$bin_dir/omm"
 
-if [[ ! -x $core_bin || $upgrade_core == 1 ]]; then
+# On the widget path the daemon fetches the pinned core itself and reports
+# progress and retry actions over IPC as soon as the panel connects.
+if [[ $release != --release && ( ! -x $core_bin || $upgrade_core == 1 ) ]]; then
   say "installing the mihomo core"
   if ! "$omm" core install; then
     # GitHub may be unreachable directly; retry through a running local proxy.
@@ -142,7 +198,7 @@ if [[ ! -x $core_bin || $upgrade_core == 1 ]]; then
   fi
 fi
 
-if ! getcap "$core_bin" 2>/dev/null | grep -q cap_net_admin; then
+if [[ $release != --release ]] && ! getcap "$core_bin" 2>/dev/null | grep -q cap_net_admin; then
   if [[ $setcap == yes ]] || ask "TUN needs capabilities on $core_bin (sudo setcap). Grant now?"; then
     "$omm" core setcap
   else
@@ -153,6 +209,10 @@ fi
 say "starting the daemon"
 systemctl --user enable omarchy-mihomod.service
 if ! systemctl --user restart omarchy-mihomod.service; then
+  if [[ $release == --release ]]; then
+    echo "daemon failed to start: journalctl --user -u omarchy-mihomod" >&2
+    exit 1
+  fi
   warn "daemon failed to start: journalctl --user -u omarchy-mihomod"
 fi
 cvr_running=0
@@ -162,10 +222,15 @@ fi
 # Autostarting our core next to Clash Verge would put two TUNs on one machine.
 if [[ $cvr_running == 0 ]]; then
   systemctl --user enable omarchy-mihomo-core.service >/dev/null 2>&1 || true
-  if [[ -f $data_dir/runtime/config.yaml ]]; then
+  if [[ -x $core_bin && -f $data_dir/runtime/config.yaml ]]; then
     say "starting the core"
     systemctl --user start omarchy-mihomo-core.service
   fi
+fi
+
+if [[ $release == --release ]]; then
+  echo "$version" > "$marker"
+  exit 0
 fi
 
 if [[ $plugin == 1 ]] && command -v omarchy >/dev/null; then

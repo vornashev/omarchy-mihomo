@@ -538,6 +538,10 @@ var strings = {
   trafficSettingsSize: "%1 records · %2", trafficClear: "Clear", trafficCleared: "Traffic statistics cleared",
 
   daemonDown: "omarchy-mihomo daemon is not running",
+  installRuntime: "Install daemon",
+  updateRuntime: "Update daemon",
+  runtimeHint: "Download the release binaries from GitHub, verify SHA-256 and start the user service.",
+  runtimeFailed: "Setup failed (exit %1).",
   daemonHint: "systemctl --user start omarchy-mihomod",
   startDaemon: "Start",
   noDaemon: "no daemon",

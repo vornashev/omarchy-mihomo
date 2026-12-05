@@ -15,3 +15,12 @@ Shared business logic lives in the existing Rust crates. `omm-platform` owns OS 
 The macOS application and helper are built on a Mac with Xcode and Rust. CI builds Linux and macOS, tests Rust and the Swift transport, and uploads a local ad-hoc-signed application. Live TUN, network restoration and sleep/wake acceptance require a real Mac; compilation alone does not certify those scenarios.
 
 While working on the QML, `packaging/dev-plugin.sh --watch` copies `plugin/` and `manifest.json` into `~/.config/omarchy/plugins/vornashev.omarchy-mihomo` and restarts the shell on every change.
+
+
+## Linux release for the marketplace
+
+The widget selects tag `v<manifest.version>` and expects `omm-linux-<arch>` and `omarchy-mihomod-linux-<arch>` for x86_64 and aarch64. The tag must match the Cargo workspace version. Use a new version for each native update.
+
+Enable [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) in the repository before publishing the first Linux release. Push a version tag from the candidate commit. The Linux release workflow builds on native x86_64 and arm64 runners and attaches all four executables to a draft. Review the draft, publish it, and verify that the release API reports `immutable: true` and a SHA-256 digest on each asset. The installer reads those digests from GitHub over HTTPS and rejects mutable releases.
+
+Publish the assets before advancing the marketplace-facing branch to the matching widget version. Test the public checkout on a fresh Omarchy user account through **Install daemon**, profile import and a proxy connection before submitting the listing.
