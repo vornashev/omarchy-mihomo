@@ -197,7 +197,7 @@ Column {
         width: parent.width
         spacing: Style.space(4)
         Repeater {
-          model: ["Expired", "Test", "Трафик", "Сайт"]
+          model: MihomoI18n.language === "ru" ? ["Expired", "Test", "Трафик", "Сайт"] : ["Expired", "Test", "Traffic", "Website"]
           Btn {
             required property string modelData
             text: modelData

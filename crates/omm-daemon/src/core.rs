@@ -62,6 +62,7 @@ async fn probe(state: &State) -> CoreStatus {
                 let output = tokio::time::timeout(Duration::from_secs(2), tokio::process::Command::new("systemctl")
                     .args(["--user", "show", omm_config::host::CORE_UNIT,
                         "--property=ActiveState,SubState,NRestarts,ExecMainExitTimestampMonotonic"])
+                    .kill_on_drop(true)
                     .output()).await;
                 if let Ok(Ok(out)) = output && out.status.success() {
                     let uptime = std::fs::read_to_string("/proc/uptime").ok()

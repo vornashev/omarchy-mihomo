@@ -171,7 +171,8 @@ Item {
   }
 
   function move(dx, dy) {
-    if (dx !== 0) { scopeIndex = Math.max(0, Math.min(scopes.length - 1, scopeIndex + dx)); return }
+    if (dx !== 0) { if (scopes.length > 0) scopeIndex = Math.max(0, Math.min(scopes.length - 1, scopeIndex + dx)); return }
+    if (targets.length === 0) return
     cursor = Math.max(0, Math.min(targets.length - 1, cursor + dy))
     target = targets[cursor].name
     targetList.positionViewAtIndex(cursor, ListView.Contain)

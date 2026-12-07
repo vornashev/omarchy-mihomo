@@ -218,7 +218,7 @@ pub fn rollback(dest: &Path) -> Result<()> {
 
 /// First line of `mihomo -v`.
 pub async fn binary_version(bin: &Path) -> Result<String> {
-    let out = tokio::time::timeout(Duration::from_secs(10), tokio::process::Command::new(bin).arg("-v").output())
+    let out = tokio::time::timeout(Duration::from_secs(10), tokio::process::Command::new(bin).arg("-v").kill_on_drop(true).output())
         .await
         .map_err(|_| Error::Invalid(format!("{} -v timed out", bin.display())))?
         .map_err(|e| Error::io(bin, e))?;

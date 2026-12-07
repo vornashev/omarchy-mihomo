@@ -85,6 +85,8 @@ Column {
       icon: Icons.search
       text: bar.page.search
       input.onTextEdited: bar.page.search = text
+      onAccepted: { input.focus = false; if (bar.page.panel) bar.page.panel.forceKeys() }
+      onEscaped: { bar.page.search = ""; text = ""; input.focus = false; if (bar.page.panel) bar.page.panel.forceKeys() }
     }
     ProxyChoice {
       visible: !bar.page.group

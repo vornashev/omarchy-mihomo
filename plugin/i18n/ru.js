@@ -829,6 +829,11 @@ var strings = {
   globalOverrides: "Общие оверрайды", updateAll: "Обновить все",
   addPlaceholder: "https://… подписка или путь к YAML", add: "Добавить",
   profileAdded: "Профиль добавлен", profileSelected: "Активный профиль: %1",
+  profileExport: "Скачать профиль",
+  profileExportOriginal: "Исходный YAML", profileExportOriginalHint: "Локальный файл или последняя сохранённая копия подписки",
+  profileExportEffective: "С оверрайдами и правилами", profileExportEffectiveHint: "Включает действующие ручные и автоматические правила",
+  profileExportLocalPath: "Выберите локальный файл для сохранения профиля",
+  profileExportSaved: "Профиль сохранён: %1", profileExportSkipped: "Пропущено правил без цели: %1",
   remote: "подписка", local: "локальный", active: "активен", use: "Выбрать",
   overridesHint: "Оверрайды открыты в редакторе; после сохранения нажмите «Применить конфиг»",
   noProfiles: "Профилей нет — добавьте подписку",
@@ -893,6 +898,14 @@ var strings = {
   keySelect: "выбор", keyCheck: "проверить", keyCheckAll: "проверить все", keyEdit: "изменить", keyReorder: "переместить", keyDelete: "удалить",
 
   settingsFootnote: "Контроллер ядра доступен только через unix-сокет, без пароля и TCP. Изменения применяются сразу, с проверкой через mihomo -t.",
+
+  compareNodes: "Сравнить узлы",
+  compareUrls: "Свои адреса",
+  compareUrlsHint: "Введите HTTP- или HTTPS-адреса через пробел. Выше будут узлы с меньшим числом неудачных запросов, затем с меньшей медианной задержкой.",
+  compareDcHint: "Сначала учитываются неудачные запросы к DC2, затем к DC4, затем суммарная задержка по этим двум адресам.",
+  compareRepeats: "Попыток на адрес",
+  compareResultLegend: "Медианная задержка / неудачные запросы (%)",
+  compareUseOrder: "Использовать порядок в черновике",
 
   never: "никогда", justNow: "только что", minAgo: "%1 мин назад", hAgo: "%1 ч назад", dAgo: "%1 дн назад",
   unitB: "Б", unitKB: "КБ", unitMB: "МБ", unitGB: "ГБ", unitTB: "ТБ", perSec: "/с"

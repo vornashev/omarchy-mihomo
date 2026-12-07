@@ -43,7 +43,7 @@ Rectangle {
     svc.request("config.apply", null, function(r, err) {
       root.applying = false
       root.panel.notify(err ? err.message : MihomoI18n.t("configApplied"))
-    })
+    }, true)
   }
 
   implicitHeight: Style.space(44)
@@ -68,7 +68,7 @@ Rectangle {
     id: search
     objectName: "titleSearch"
     anchors.centerIn: parent
-    width: Math.min(Style.space(460), parent.width - Style.space(720))
+    width: Math.max(Style.space(180), Math.min(Style.space(460), parent.width - Style.space(720)))
     icon: Icons.search
     placeholder: MihomoI18n.t("titleSearch")
     onTextChanged: { root.cursor = 0; hostQuery.restart() }
@@ -82,7 +82,7 @@ Rectangle {
   Connections {
     target: search.input
     function onActiveFocusChanged() {
-      if (search.input.activeFocus && !root.rules.length) root.svc.request("rules.list", null, function(r) { if (r) root.rules = r.items })
+      if (search.input.activeFocus) root.svc.request("rules.list", null, function(r) { if (r) root.rules = r.items }, true)
     }
   }
 
@@ -94,8 +94,8 @@ Rectangle {
     onTriggered: {
       var q = search.text.trim()
       if (!q) { root.hosts = []; root.conns = []; return }
-      root.svc.request("problems.list", { search: q, limit: 5 }, function(r) { if (r && search.text.trim() === q) root.hosts = r.items })
-      root.svc.request("connections.list", null, function(r) { if (r && search.text.trim() === q) root.conns = r.connections || [] })
+      root.svc.request("problems.list", { search: q, limit: 5 }, function(r) { if (r && search.text.trim() === q) root.hosts = r.items }, true)
+      root.svc.request("connections.list", null, function(r) { if (r && search.text.trim() === q) root.conns = r.connections || [] }, true)
     }
   }
 
@@ -158,6 +158,7 @@ Rectangle {
             anchors.left: parent.left; anchors.leftMargin: Style.space(8)
             anchors.right: kindText.left; anchors.rightMargin: Style.space(8)
             anchors.verticalCenter: parent.verticalCenter
+            clip: true
             spacing: Style.space(8)
             Txt {
               text: modelData.kind === "page" ? modelData.icon : ({ host: Icons.problems, conn: Icons.connections, rule: Icons.rules })[modelData.kind]

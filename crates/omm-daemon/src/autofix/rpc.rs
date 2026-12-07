@@ -15,9 +15,16 @@ pub async fn rpc(
     match method {
         "automation.get" => Ok(json!(state.autofix.lock().unwrap().settings)),
         "automation.set" => {
-            let s: Automation = serde_json::from_value(params)
+            if !params.is_object() {
+                return Err(RpcError::new(ErrorCode::BadRequest, "automation.set expects an object"));
+            }
+            let mut a = state.autofix.lock().unwrap();
+            let mut merged = serde_json::to_value(&a.settings)
+                .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
+            crate::config::json_merge(&mut merged, params);
+            let s: Automation = serde_json::from_value(merged)
                 .map_err(|e| RpcError::new(ErrorCode::BadRequest, e.to_string()))?;
-            let saved = state.autofix.lock().unwrap().set_settings(s)?;
+            let saved = a.set_settings(s)?;
             Ok(json!(saved))
         }
         "autofix.list" => Ok(json!(state.autofix.lock().unwrap().list())),
@@ -55,7 +62,7 @@ pub async fn rpc(
                     Ok(json!(start_trial(state, &host, &target, false).await?))
                 }
                 "autofix.pin" => Ok(json!(pin(state, &host).await?)),
-                // After a revert: keep the detour anyway, for good.
+                // After a revert: keep the detour anyway, for good (single apply).
                 "autofix.keep" => {
                     let fix =
                         fix.ok_or_else(|| RpcError::new(ErrorCode::NotFound, host.clone()))?;
@@ -63,8 +70,7 @@ pub async fn rpc(
                         .target
                         .or(fix.target)
                         .ok_or_else(|| RpcError::new(ErrorCode::BadRequest, "no route to keep"))?;
-                    start_trial(state, &host, &target, false).await?;
-                    Ok(json!(pin(state, &host).await?))
+                    Ok(json!(keep_permanent(state, &host, &target).await?))
                 }
                 "autofix.undo" => {
                     let fix =
@@ -84,22 +90,26 @@ pub async fn rpc(
                 }
                 "autofix.dismiss" => Ok(json!(quiet(state, t + QUIET_MS))),
                 "autofix.recheck" => {
-                    {
+                    let prev_state = {
                         let mut a = state.autofix.lock().unwrap();
                         let f = a
                             .fixes
                             .get_mut(&host)
                             .ok_or_else(|| RpcError::new(ErrorCode::NotFound, host.clone()))?;
-                        if f.state == FixState::Trial {
+                        if matches!(f.state, FixState::Trial | FixState::Checking) {
                             return Err(RpcError::new(
-                                ErrorCode::BadRequest,
-                                "a route is on trial",
+                                ErrorCode::Conflict,
+                                if f.state == FixState::Trial { "a route is on trial" } else { "check already in progress" },
                             ));
                         }
+                        let prev = f.state;
                         f.state = FixState::Checking;
                         f.tried.clear();
-                    }
+                        prev
+                    };
+                    let mut guard = CheckingGuard { state: state.clone(), host: host.clone(), restore: prev_state, done: false };
                     check(state.clone(), host.clone()).await;
+                    guard.done = true;
                     Ok(json!(state.autofix.lock().unwrap().get(&host)))
                 }
                 "autofix.exclude" => {

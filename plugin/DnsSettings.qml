@@ -132,8 +132,8 @@ Item {
         }
         Row {
           spacing: Style.space(8)
-          Field { id: policyDomain; objectName: "dnsPolicyDomain"; width: Style.space(220); placeholder: "+.example.org" }
-          Field { id: policyServer; width: Style.space(300); placeholder: root.info ? root.info.doh : "" }
+          Field { id: policyDomain; objectName: "dnsPolicyDomain"; width: Style.space(220); placeholder: "+.example.org"; onEscaped: { input.focus = false; root.panel.forceKeys() } }
+          Field { id: policyServer; width: Style.space(300); placeholder: root.info ? root.info.doh : ""; onEscaped: { input.focus = false; root.panel.forceKeys() } }
           Btn {
             objectName: "dnsPolicyAdd"
             icon: Icons.add
@@ -155,7 +155,7 @@ Item {
         Txt { text: MihomoI18n.t("dnsLookup"); bold: true }
         Row {
           spacing: Style.space(8)
-          Field { id: queryField; objectName: "dnsQueryField"; width: Style.space(260); placeholder: "chatgpt.com"; onAccepted: root.query() }
+          Field { id: queryField; objectName: "dnsQueryField"; width: Style.space(260); placeholder: "chatgpt.com"; onAccepted: root.query(); onEscaped: { input.focus = false; root.panel.forceKeys() } }
           Seg { id: queryType; current: "A"; model: [{ key: "A", label: "A" }, { key: "AAAA", label: "AAAA" }]; onPicked: function(k) { current = k } }
           Btn { objectName: "dnsQueryBtn"; text: MihomoI18n.t("dnsLookupRun"); icon: Icons.search; busy: root.querying; enabled: queryField.text.trim() !== ""; onClicked: root.query() }
         }

@@ -171,6 +171,8 @@ Item {
         }
         Txt {
           id: icon
+          readonly property bool spinning: root.visible && line.index === 0 && ["starting", "restarting", "settling"].indexOf(root.stateKey) !== -1
+          onSpinningChanged: if (!spinning) rotation = 0
           visible: !line.isProgress
           width: Style.space(11)
           anchors.verticalCenter: parent.verticalCenter
@@ -178,7 +180,7 @@ Item {
           font.pixelSize: Style.space(11)
           color: line.modelData.iconColor
           RotationAnimation on rotation {
-            running: root.visible && line.index === 0 && ["starting", "restarting", "settling"].indexOf(root.stateKey) !== -1
+            running: icon.spinning
             from: 0; to: 360; duration: 1200; loops: Animation.Infinite
           }
         }

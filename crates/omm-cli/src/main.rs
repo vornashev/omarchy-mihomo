@@ -177,6 +177,14 @@ enum ProfileCmd {
     },
     /// Make a profile current.
     Use { profile: String },
+    /// Save a profile to a YAML file without applying it.
+    Export {
+        profile: String,
+        path: String,
+        /// Export the effective config with overrides and active rules instead of the original YAML.
+        #[arg(long)]
+        effective: bool,
+    },
     /// Delete a profile and its overrides.
     Rm { profile: String },
 }
@@ -455,6 +463,7 @@ fn run(cli: Cli) -> Result<()> {
             print_json(&r)?;
         }
         Cmd::Backup(BackupCmd::Export { path, no_profiles }) => {
+            let path = path.map(|p| absolutize_path(&p)).transpose()?;
             let r: Value = conn.call("backup.export", serde_json::json!({ "path": path, "profiles": !no_profiles }))?;
             if json {
                 return print_json(&r);
@@ -605,6 +614,20 @@ fn profile(conn: &mut Conn, cmd: ProfileCmd, json: bool) -> Result<()> {
         ProfileCmd::Use { profile } => {
             let id = resolve(conn, &profile)?;
             conn.call::<Value>("profiles.select", json!({ "id": id }))?;
+        }
+        ProfileCmd::Export { profile, path, effective } => {
+            let id = resolve(conn, &profile)?;
+            let path = absolutize_path(&path)?;
+            let mode = if effective { "effective" } else { "original" };
+            let r: Value = conn.call("profiles.export", json!({ "id": id, "mode": mode, "path": path }))?;
+            if json {
+                return print_json(&r);
+            }
+            println!("saved to {}", r["path"].as_str().unwrap_or(&path));
+            let skipped = r["skipped_rules"].as_u64().unwrap_or(0);
+            if skipped > 0 {
+                println!("skipped {skipped} rule(s) whose target is missing");
+            }
         }
         ProfileCmd::Rm { profile } => {
             let id = resolve(conn, &profile)?;
@@ -803,6 +826,17 @@ fn rules(conn: &mut Conn, cmd: RulesCmd, json: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Resolve a user-supplied output path against the CLI's current directory so
+/// the daemon does not interpret relative paths against its own working dir.
+fn absolutize_path(raw: &str) -> Result<String> {
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return Ok(omm_platform::home().join(rest).to_string_lossy().into_owned());
+    }
+    let p = std::path::Path::new(raw);
+    let abs = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir()?.join(p) };
+    Ok(abs.to_string_lossy().into_owned())
 }
 
 fn ago(t: Option<u64>) -> String {

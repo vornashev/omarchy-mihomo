@@ -1,5 +1,7 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import Quickshell
 import qs.Commons
 import qs.Commons as Commons
@@ -17,7 +19,8 @@ Item {
   property int cursor: 0
   property var busy: ({})
   property bool adding: false
-  readonly property bool typing: urlField.input.activeFocus
+  property string exportingId: ""
+  readonly property bool typing: urlField.input.activeFocus || exportMenu.visible || exportDialog.visible
 
   function reload() {
     svc.request("profiles.list", null, function(r) {
@@ -86,16 +89,87 @@ Item {
   }
   function editFile(p) { openInEditor(dataRoot + "/profiles/" + p.id + ".yaml") }
 
+  function chooseExport(profile, mode) {
+    exportDialog.profileId = profile.id
+    exportDialog.mode = mode
+    var folder = String(exportDialog.currentFolder) || String(StandardPaths.writableLocation(StandardPaths.DownloadLocation))
+    var name = profile.name.trim().replace(/\.ya?ml$/i, "").replace(/[\/\\\x00-\x1f]/g, "_").replace(/^\.+/, "").trim()
+    var filename = (name || "mihomo-profile") + (mode === "effective" ? "-effective.yaml" : ".yaml")
+    exportDialog.selectedFile = folder.replace(/\/$/, "") + "/" + encodeURIComponent(filename)
+    exportDialog.open()
+  }
+
+  function fileUrlToPath(fileUrl) {
+    var url = String(fileUrl || "")
+    var raw = ""
+    if (url.indexOf("file:///") === 0) raw = url.slice(7)
+    else if (url.indexOf("file://localhost/") === 0) raw = url.slice(16)
+    else return null
+    try { return decodeURIComponent(raw) } catch (e) { return null }
+  }
+
+  function saveExport(id, mode, fileUrl) {
+    var path = fileUrlToPath(fileUrl)
+    if (!path) {
+      panel.notify(MihomoI18n.t("profileExportLocalPath"))
+      return
+    }
+    exportingId = id
+    svc.request("profiles.export", { id: id, mode: mode, path: path }, function(r, err) {
+      root.exportingId = ""
+      if (err) { root.panel.notify(err.message); return }
+      var message = MihomoI18n.t("profileExportSaved").arg(r.path)
+      if (r.skipped_rules > 0) message += " · " + MihomoI18n.t("profileExportSkipped").arg(r.skipped_rules)
+      root.panel.notify(message)
+    })
+  }
+
+  ActionMenu {
+    id: exportMenu
+    property var profile: ({})
+    onClosed: if (!exportDialog.visible) root.panel.forceKeys()
+    ActionMenuItem {
+      glyph: Icons.file
+      text: MihomoI18n.t("profileExportOriginal")
+      hint: MihomoI18n.t("profileExportOriginalHint")
+      onTriggered: Qt.callLater(root.chooseExport, exportMenu.profile, "original")
+    }
+    ActionMenuItem {
+      glyph: Icons.rules
+      text: MihomoI18n.t("profileExportEffective")
+      hint: MihomoI18n.t("profileExportEffectiveHint")
+      enabled: !exportMenu.profile.draft
+      onTriggered: Qt.callLater(root.chooseExport, exportMenu.profile, "effective")
+    }
+  }
+
+  FileDialog {
+    id: exportDialog
+    property string profileId: ""
+    property string mode: "original"
+    title: MihomoI18n.t(mode === "effective" ? "profileExportEffective" : "profileExportOriginal")
+    fileMode: FileDialog.SaveFile
+    options: FileDialog.DontUseNativeDialog
+    popupType: Popup.Item
+    nameFilters: ["YAML (*.yaml *.yml)"]
+    currentFolder: StandardPaths.writableLocation(StandardPaths.DownloadLocation) || StandardPaths.writableLocation(StandardPaths.HomeLocation)
+    onAccepted: { root.saveExport(profileId, mode, selectedFile); root.panel.forceKeys() }
+    onRejected: root.panel.forceKeys()
+  }
+
   Connections {
     target: root.svc
     function onProfileSaved(info) { root.reload() }
   }
 
-  function move(dx, dy) { cursor = Math.max(0, Math.min(items.length - 1, cursor + dy)) }
+  function move(dx, dy) {
+    cursor = Math.max(0, Math.min(items.length - 1, cursor + dy))
+    list.positionViewAtIndex(cursor, ListView.Contain)
+  }
   function activate() { if (items[cursor] && !items[cursor].draft) use(items[cursor]) }
   function remove() { if (items[cursor] && items[cursor].id !== current) del(items[cursor]) }
   function textKey(t) {
-    if (t === "u" && items[cursor]) update(items[cursor])
+    if (t === "u" && items[cursor] && items[cursor].source.type === "remote") update(items[cursor])
     else if (t === "a" || t === "/") urlField.input.forceActiveFocus()
     else if (t === "e" && items[cursor]) editOverrides(items[cursor])
     else if (t === "n") newFile()
@@ -166,11 +240,17 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(5)
         Row {
+          width: parent.width
           spacing: Style.space(8)
-          Txt { text: modelData.name; bold: true }
-          Chip { showDot: false; text: modelData.source.type === "remote" ? MihomoI18n.t("remote") : MihomoI18n.t("local") }
-          Chip { visible: isCurrent; dot: root.svc.green; text: MihomoI18n.t("active") }
-          Chip { visible: !!modelData.draft; dot: root.svc.yellow; text: MihomoI18n.t("draft") }
+          Txt {
+            text: modelData.name
+            bold: true
+            width: Math.min(implicitWidth, Math.max(Style.space(80), parent.width - sourceChip.width - (activeChip.visible ? activeChip.width + parent.spacing : 0) - (draftChip.visible ? draftChip.width + parent.spacing : 0) - parent.spacing))
+            elide: Text.ElideRight
+          }
+          Chip { id: sourceChip; showDot: false; text: modelData.source.type === "remote" ? MihomoI18n.t("remote") : MihomoI18n.t("local") }
+          Chip { id: activeChip; visible: isCurrent; dot: root.svc.green; text: MihomoI18n.t("active") }
+          Chip { id: draftChip; visible: !!modelData.draft; dot: root.svc.yellow; text: MihomoI18n.t("draft") }
         }
         Txt {
           width: parent.width
@@ -188,6 +268,18 @@ Item {
         Btn { visible: modelData.source.type === "local"; ghost: true; icon: Icons.file; tooltip: MihomoI18n.t("hintProfileFile"); onClicked: root.editFile(modelData) }
         Btn { visible: modelData.source.type === "remote"; ghost: true; icon: Icons.refresh; tooltip: MihomoI18n.t("hintProfileUpdate"); busy: !!root.busy[modelData.id]; onClicked: root.update(modelData) }
         Btn { ghost: true; icon: Icons.edit; tooltip: MihomoI18n.t("hintProfileOverrides"); onClicked: root.editOverrides(modelData) }
+        Btn {
+          id: downloadBtn
+          ghost: true
+          icon: Icons.down
+          tooltip: MihomoI18n.t("profileExport")
+          enabled: root.exportingId === "" || root.exportingId === modelData.id
+          busy: root.exportingId === modelData.id
+          onClicked: {
+            exportMenu.profile = modelData
+            exportMenu.popup(downloadBtn, Qt.point(downloadBtn.width - exportMenu.width, downloadBtn.height + Style.space(4)))
+          }
+        }
         Btn { enabled: !isCurrent; disabledTooltip: MihomoI18n.t("hintActiveProfileDelete"); ghost: true; icon: Icons.remove; tooltip: MihomoI18n.t("hintProfileDelete"); onClicked: root.del(modelData) }
       }
     }

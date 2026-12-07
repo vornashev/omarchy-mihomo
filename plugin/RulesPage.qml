@@ -18,7 +18,7 @@ Item {
   onShowHistoryChanged: if (showHistory) showSets = false
   onShowSetsChanged: if (showSets) showHistory = false
   property int cursor: 0
-  readonly property bool typing: false
+  readonly property bool typing: showSets && ruleSetsPanel.typing
 
   readonly property var shown: rules.filter(function(r) {
     if (tab === "direct") return r.enabled && (r.effective_target || r.target) === "DIRECT"
@@ -53,6 +53,7 @@ Item {
   }
 
   function move(dx, dy) {
+    if (showHistory || showSets) return
     if (dx !== 0) {
       var tabs = ["all", "direct", "proxy", "off"]
       tab = tabs[(tabs.indexOf(tab) + dx + tabs.length) % tabs.length]
@@ -64,12 +65,13 @@ Item {
   function edit(rule) { panel.openRule({ from: "rules", rule: rule }) }
   function add() { panel.openRule({ from: "rules" }) }
   function duplicate(rule) { panel.openRule({ from: "rules", rule: rule, duplicate: true }) }
-  function activate() { if (shown[cursor]) edit(shown[cursor]) }
-  function remove() { if (shown[cursor]) del(shown[cursor]) }
+  function activate() { if (!showHistory && !showSets && shown[cursor]) edit(shown[cursor]) }
+  function remove() { if (!showHistory && !showSets && shown[cursor]) del(shown[cursor]) }
   function textKey(t) {
+    if (t === "H") { showHistory = !showHistory; return }
+    if (showHistory || showSets) return
     if (t === " " || t === "o") { if (shown[cursor]) toggle(shown[cursor]) }
     else if (t === "u") undoLast()
-    else if (t === "H") showHistory = !showHistory
     else if (t === "n" || t === "a") add()
     else if (t === "d" && shown[cursor]) duplicate(shown[cursor])
   }
@@ -176,6 +178,7 @@ Item {
   }
 
   RuleSetsPanel {
+    id: ruleSetsPanel
     objectName: "ruleSetsPanel"
     visible: root.showSets
     anchors.fill: list

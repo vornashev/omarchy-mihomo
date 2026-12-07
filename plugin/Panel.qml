@@ -210,10 +210,13 @@ Panel {
   }
 
   onOpenedChanged: {
-    if (!opened) svc.noticeOnScreen = ""
+    if (!opened) {
+      svc.noticeOnScreen = ""
+      svc.pageGeneration++
+    }
     if (opened) Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     // Opening the panel acknowledges new problems shown on the badge.
-    else if (page === "problems" && svc.newProblems > 0) svc.request("problems.mark_seen", null, null)
+    else if (view === "problems" && svc.newProblems > 0) svc.request("problems.mark_seen", null, null, true)
   }
 
   Service {
@@ -299,7 +302,7 @@ Panel {
       }
     }
     onPressed: function(buttonCode) {
-      if (buttonCode === Qt.MiddleButton) svc.request("tun.set", { enable: !svc.tun }, null)
+      if (buttonCode === Qt.MiddleButton) svc.request("tun.set", { enable: !svc.tun }, function(r, err) { if (err) root.notify(err.message) }, true)
       else if (buttonCode === Qt.RightButton) root.clickOpen(root.rightClick)
       else root.clickOpen(root.leftClick)
     }
@@ -475,9 +478,10 @@ Panel {
         id: pageLoader
         visible: svc.connected
         anchors.fill: parent
-        active: root.opened
+        active: root.opened && svc.connected
         property string loaded: ""
         function load() {
+          if (!active) return
           var files = {
             overview: "OverviewPage.qml", problems: "ProblemsPage.qml", editor: "RouteEditor.qml", rule: "RuleEditor.qml",
             rules: "RulesPage.qml", proxies: "ProxiesPage.qml", sites: "SitesPage.qml", profiles: "ProfilesPage.qml",
@@ -490,7 +494,10 @@ Panel {
           setSource(files[root.view] || files.problems, { svc: svc, panel: root })
         }
         Component.onCompleted: load()
-        onActiveChanged: if (active) load()
+        onActiveChanged: {
+          if (active) load()
+          else loaded = ""
+        }
         Connections {
           target: root
           function onViewChanged() { pageLoader.load() }
@@ -503,13 +510,20 @@ Panel {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Style.space(4)
-        width: toastText.implicitWidth + Style.space(24)
+        width: Math.min(toastText.implicitWidth + Style.space(24), content.width - Style.space(16))
         height: toastText.implicitHeight + Style.space(12)
         radius: Style.cornerRadius
         color: Commons.Color.popups.background
         border.width: 1
         border.color: Commons.Color.accent
-        Txt { id: toastText; anchors.centerIn: parent; text: root.toast; font.pixelSize: Style.font.body }
+        Txt {
+          id: toastText
+          anchors.centerIn: parent
+          width: Math.min(implicitWidth, parent.width - Style.space(24))
+          elide: Text.ElideRight
+          text: root.toast
+          font.pixelSize: Style.font.body
+        }
       }
     }
   }

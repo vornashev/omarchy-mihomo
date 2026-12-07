@@ -133,6 +133,7 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
                 Ok(d) => Ok(json!({ "delay": d.delay })),
                 // Timeouts and dial failures are results, not RPC errors.
                 Err(mihomo_api::Error::Status { status: 503 | 504, message }) => Ok(json!({ "delay": 0, "error": message })),
+                Err(mihomo_api::Error::Timeout(_)) => Ok(json!({ "delay": 0, "error": "timeout" })),
                 Err(e) => Err(core_err(e)),
             }
         }
@@ -226,6 +227,16 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
             state.config.save_profile(state, &p.id, &p.expected, &p.content).await
         }
         "profiles.list" => Ok(state.config.list().await),
+        "profiles.export" => {
+            #[derive(Deserialize)]
+            struct P {
+                id: String,
+                mode: crate::config::ProfileExportMode,
+                path: std::path::PathBuf,
+            }
+            let p: P = parse(params)?;
+            state.config.export_profile(&p.id, p.mode, &p.path).await
+        }
         "profiles.add" => {
             #[derive(Deserialize)]
             struct P {
@@ -242,7 +253,13 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
                 (None, content, path) if content.is_some() != path.is_some() => {
                     let text = match (content, &path) {
                         (Some(c), _) => c,
-                        (None, Some(path)) => std::fs::read_to_string(path).map_err(|e| RpcError::new(ErrorCode::BadRequest, format!("{}: {e}", path.display())))?,
+                        (None, Some(path)) => {
+                            let meta = std::fs::metadata(path).map_err(|e| RpcError::new(ErrorCode::BadRequest, format!("{}: {e}", path.display())))?;
+                            if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
+                                return Err(RpcError::new(ErrorCode::BadRequest, "profile file must be a regular file no larger than 16 MiB"));
+                            }
+                            std::fs::read_to_string(path).map_err(|e| RpcError::new(ErrorCode::BadRequest, format!("{}: {e}", path.display())))?
+                        }
                         _ => unreachable!(),
                     };
                     let name = p.name.or_else(|| path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "local".into());

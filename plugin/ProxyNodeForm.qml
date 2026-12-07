@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Dialogs
 import qs.Commons
 import qs.Commons as Commons
@@ -61,8 +62,13 @@ Column {
   }
   FileDialog {
     id: confDialog
+    options: FileDialog.DontUseNativeDialog
+    popupType: Popup.Item
     nameFilters: ["WireGuard (*.conf)"]
-    onAccepted: root.importConf(decodeURIComponent(String(selectedFile).replace(/^file:\/\//, "")))
+    onAccepted: {
+      try { root.importConf(decodeURIComponent(String(selectedFile).replace(/^file:\/\/(localhost)?/, ""))); }
+      catch (e) { root.confError = e.message; }
+    }
   }
 
   Column {

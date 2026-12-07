@@ -246,6 +246,7 @@ mod tests {
 
     use super::*;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn tree_starts_at_the_process() {
         let me = std::process::id();

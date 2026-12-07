@@ -72,10 +72,14 @@ pub async fn rpc(state: &Arc<State>, method: &str, params: Value) -> Result<Valu
             let p: P = serde_json::from_value(params).map_err(bad)?;
             let domain = policy_domain(&p.domain).ok_or_else(|| RpcError::new(ErrorCode::BadRequest, format!("not a domain: {}", p.domain)))?;
             let server = p.server.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| doh_server(&effective(state)));
-            let mut dns = state.config.settings().await.dns;
-            dns.policy.retain(|x| x.domain != domain);
-            dns.policy.push(Policy { domain, server });
-            save(state, &dns).await?;
+            state
+                .config
+                .update_settings(state, |settings| {
+                    settings.dns.policy.retain(|x| x.domain != domain);
+                    settings.dns.policy.push(Policy { domain, server });
+                    Ok(())
+                })
+                .await?;
         }
         "dns.query" => {
             #[derive(Deserialize)]

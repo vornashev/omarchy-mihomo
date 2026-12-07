@@ -43,7 +43,7 @@ Item {
   property var preview: null
   property string error: ""
   property int previewSerial: 0
-  readonly property bool typing: valueInput.input.activeFocus || noteField.input.activeFocus || conditionFocus
+  readonly property bool typing: valueInput.input.activeFocus || noteField.input.activeFocus || conditionFocus || moreMenu.visible || lifetimeMenu.visible || kindMenu.visible
   property bool conditionFocus: false
 
   readonly property var scope: scopes[scopeIndex] || null
@@ -170,7 +170,7 @@ Item {
     if (!preview) return ""
     var c = preview.coverage || {}
     var bits = []
-    if (preview.existing && !preview.existing.id === selfId) bits.push(MihomoI18n.t("ruleExists").arg(preview.existing.target))
+    if (preview.existing && preview.existing.id !== selfId) bits.push(MihomoI18n.t("ruleExists").arg(preview.existing.target))
     if (c.connections > 0) bits.push(MihomoI18n.t("coverConns").arg(c.connections))
     if (c.seen > 0) bits.push(MihomoI18n.t("coverSeen").arg(c.seen))
     if (c.unknown) bits.push(MihomoI18n.t("coverUnknown"))
@@ -179,7 +179,7 @@ Item {
     if (routes.length) bits.push(MihomoI18n.t("overrides").arg(routes.map(function(r) { return r.rule + (r.payload ? "(" + r.payload + ")" : "") + " → " + r.target }).join(", ")))
     return bits.join(" · ")
   }
-  readonly property string previewTone: error !== "" ? "error" : (preview && ((preview.existing && !preview.existing.id === selfId) || !(preview.coverage && (preview.coverage.connections || preview.coverage.seen || preview.coverage.unknown))) ? "warn" : "ok")
+  readonly property string previewTone: error !== "" ? "error" : (preview && ((preview.existing && preview.existing.id !== selfId) || !(preview.coverage && (preview.coverage.connections || preview.coverage.seen || preview.coverage.unknown))) ? "warn" : "ok")
 
   function save() {
     if (!canSave) return

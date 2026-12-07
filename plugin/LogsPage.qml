@@ -23,10 +23,16 @@ Item {
   function scrollToEnd() { if (follow) list.positionViewAtEnd() }
 
   readonly property var shown: svc.logLines.filter(function(l) {
-    if (level === "warning" && l.type !== "warning" && l.type !== "error") return false
-    if (level === "error" && l.type !== "error") return false
+    if (level === "warning" && l.type !== "warning" && l.type !== "error" && l.type !== "fatal") return false
+    if (level === "error" && l.type !== "error" && l.type !== "fatal") return false
     return search === "" || l.payload.toLowerCase().indexOf(search.toLowerCase()) !== -1
   })
+
+  function takeFilter() {
+    if (!panel || !panel.logFilter) return
+    filter.text = panel.logFilter
+    panel.logFilter = ""
+  }
 
   function textKey(t) {
     if (t === "/") filter.input.forceActiveFocus()
@@ -64,7 +70,12 @@ Item {
       placeholder: MihomoI18n.t("filter")
       onTextChanged: root.search = text
       onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
-      Component.onCompleted: if (root.panel && root.panel.logFilter) { text = root.panel.logFilter; root.panel.logFilter = "" }
+      Component.onCompleted: takeFilter()
+    }
+    Connections {
+      target: root.panel || null
+      ignoreUnknownSignals: true
+      function onLogFilterChanged() { root.takeFilter() }
     }
     Btn { id: clearBtn; objectName: "clearLogs"; anchors.verticalCenter: parent.verticalCenter; ghost: true; icon: Icons.remove; tooltip: MihomoI18n.t("logsClear"); keyHint: "c"; onClicked: root.svc.logLines = [] }
   }
@@ -101,7 +112,7 @@ Item {
         elide: Text.ElideNone
         lineHeight: 1.45
         font.pixelSize: Style.font.bodySmall
-        color: modelData.type === "error" ? root.svc.red : (modelData.type === "warning" ? root.svc.yellow : Util.alpha(Commons.Color.popups.text, 0.68))
+        color: (modelData.type === "error" || modelData.type === "fatal") ? root.svc.red : (modelData.type === "warning" ? root.svc.yellow : Util.alpha(Commons.Color.popups.text, 0.68))
       }
     }
     Txt { visible: root.shown.length === 0; anchors.centerIn: parent; width: parent.width - Style.space(24); horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: root.emptyText; faint: true }

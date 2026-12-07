@@ -89,6 +89,66 @@ fn is_node(p: &mihomo_api::model::Proxy) -> bool {
     !p.is_group() && !BUILTIN.contains(&p.kind.as_str())
 }
 
+/// Compare two RFC 3339 timestamps properly (Go drops trailing `.000`, so
+/// `"10:00:00Z" > "10:00:00.5Z"` lexicographically even though `.5Z` is later).
+/// Falls back to text order for synthetic labels.
+fn is_newer_time(candidate: &str, seen: &str) -> bool {
+    match (parse_rfc3339_ns(candidate), parse_rfc3339_ns(seen)) {
+        (Some(a), Some(b)) => a > b,
+        _ => candidate > seen,
+    }
+}
+
+fn parse_rfc3339_ns(s: &str) -> Option<i128> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let y: i64 = s[0..4].parse().ok()?;
+    let m: i64 = s[5..7].parse().ok()?;
+    let d: i64 = s[8..10].parse().ok()?;
+    let hh: i64 = s[11..13].parse().ok()?;
+    let mm: i64 = s[14..16].parse().ok()?;
+    let ss: i64 = s[17..19].parse().ok()?;
+    let mut i = 19;
+    let mut nanos: i128 = 0;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        let start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        let digits = &s[start..i];
+        if digits.is_empty() {
+            return None;
+        }
+        let mut scale = 100_000_000i128;
+        for ch in digits.bytes().take(9) {
+            nanos += i128::from(ch - b'0') * scale;
+            scale /= 10;
+        }
+    }
+    let offset_secs: i64 = match b.get(i) {
+        Some(b'Z' | b'z') if i + 1 == b.len() => 0,
+        Some(sign @ (b'+' | b'-')) if i + 6 == b.len() && b[i + 3] == b':' => {
+            let oh: i64 = s[i + 1..i + 3].parse().ok()?;
+            let om: i64 = s[i + 4..i + 6].parse().ok()?;
+            let total = oh * 3600 + om * 60;
+            if *sign == b'-' { -total } else { total }
+        }
+        _ => return None,
+    };
+    // Howard Hinnant's civil_from_days inverse.
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = i128::from(days) * 86_400 + i128::from(hh * 3600 + mm * 60 + ss - offset_secs);
+    Some(secs * 1_000_000_000 + nanos)
+}
+
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         Self::init(Db::open(path)?)
@@ -101,6 +161,7 @@ impl Store {
     fn init(db: Db) -> rusqlite::Result<Self> {
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
              CREATE TABLE IF NOT EXISTS delays (
                  node TEXT NOT NULL, bucket INTEGER NOT NULL,
                  tests INTEGER NOT NULL, failures INTEGER NOT NULL,
@@ -116,12 +177,13 @@ impl Store {
     /// there before the daemon started is already counted or lost.
     pub fn ingest(&mut self, proxies: &Proxies, now: i64) -> rusqlite::Result<()> {
         let mut fresh: HashMap<&str, Acc> = HashMap::new();
+        self.seen.retain(|name, _| proxies.proxies.contains_key(name));
+        self.tested.retain(|name, _| proxies.proxies.contains_key(name));
         for p in proxies.proxies.values().filter(|p| is_node(p)) {
             let Some(last) = p.history.last() else { continue };
             let seen = self.seen.get(&p.name);
             if self.primed {
-                // RFC 3339 times of one clock sort as text.
-                for h in p.history.iter().filter(|h| seen.is_none_or(|s| h.time.as_str() > s.as_str())) {
+                for h in p.history.iter().filter(|h| seen.is_none_or(|s| is_newer_time(&h.time, s))) {
                     fresh.entry(&p.name).or_default().add(h.delay);
                 }
             }
@@ -283,5 +345,14 @@ mod tests {
         s.ingest(&p, 0).unwrap();
         assert_eq!(s.untested(&p, 1_000), vec!["KZ".to_owned()]);
         assert_eq!(s.untested(&p, PROBE_AFTER).len(), 2);
+    }
+
+    #[test]
+    fn rfc3339_compares_fractional_seconds_and_offsets() {
+        // Go omits .000 on exact seconds; lexicographically "Z" > ".5Z", but .5Z is later.
+        assert!(is_newer_time("2026-12-02T10:00:00.5Z", "2026-12-02T10:00:00Z"));
+        assert!(!is_newer_time("2026-12-02T10:00:00Z", "2026-12-02T10:00:00.5Z"));
+        assert!(is_newer_time("2026-12-02T13:00:01+03:00", "2026-12-02T10:00:00Z"));
+        assert!(!is_newer_time("2026-12-02T13:00:00+03:00", "2026-12-02T10:00:00Z"));
     }
 }

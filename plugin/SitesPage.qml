@@ -23,7 +23,7 @@ Item {
   readonly property var current: shown[cursor] || null
   readonly property bool busy: Object.keys(testing).length > 0
   readonly property var counts: SiteModels.counts(sites, results)
-  readonly property bool typing: dialog.visible
+  readonly property bool typing: dialog.visible || siteMenu.visible
 
   function apply(r) {
     if (!r) return

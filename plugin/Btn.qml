@@ -44,11 +44,16 @@ Rectangle {
     anchors.centerIn: parent
     spacing: Style.space(6)
     Txt {
+      id: iconText
       visible: root.icon !== ""
       text: root.busy ? Icons.refresh : root.icon
       color: root.fg
       font.pixelSize: Style.font.icon
       RotationAnimation on rotation { running: root.busy; loops: Animation.Infinite; from: 0; to: 360; duration: 900 }
+      Connections {
+        target: root
+        function onBusyChanged() { if (!root.busy) iconText.rotation = 0 }
+      }
       onVisibleChanged: if (!root.busy) rotation = 0
     }
     Txt { visible: root.text !== ""; text: root.text; color: root.fg; bold: root.primary }

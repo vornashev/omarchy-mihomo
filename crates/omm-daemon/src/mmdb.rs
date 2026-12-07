@@ -136,8 +136,8 @@ impl Reader {
         if node <= self.node_count {
             return None;
         }
-        let offset = node - self.node_count - 16;
-        let section = &self.data[self.tree_size + 16..];
+        let offset = node.checked_sub(self.node_count)?.checked_sub(16)?;
+        let section = self.data.get(self.tree_size + 16..)?;
         Decoder { buf: section, base: 0 }.decode(offset).ok().map(|(v, _)| v)
     }
 }
@@ -155,14 +155,23 @@ impl Decoder<'_> {
     }
 
     fn uint(&self, at: usize, size: usize) -> Res<u64> {
-        let bytes = self.buf.get(at..at + size).ok_or(())?;
+        let end = at.checked_add(size).ok_or(())?;
+        let bytes = self.buf.get(at..end).ok_or(())?;
         Ok(bytes.iter().fold(0u64, |a, b| a << 8 | *b as u64))
     }
 
     /// Decode the value at `at`; returns it and the offset just past it.
     fn decode(&self, at: usize) -> Res<(Value, usize)> {
+        self.decode_depth(at, 0)
+    }
+
+    fn decode_depth(&self, at: usize, depth: usize) -> Res<(Value, usize)> {
+        const MAX_DEPTH: usize = 32;
+        if depth >= MAX_DEPTH {
+            return Err(());
+        }
         let ctrl = self.byte(at)?;
-        let mut pos = at + 1;
+        let mut pos = at.checked_add(1).ok_or(())?;
         let mut kind = ctrl >> 5;
         if kind == 1 {
             let ss = (ctrl >> 3) & 3;
@@ -173,43 +182,51 @@ impl Decoder<'_> {
                 2 => ((v << 24 | self.uint(pos, 3)? as usize) + 526_336, 3),
                 _ => (self.uint(pos, 4)? as usize, 4),
             };
-            let (value, _) = self.decode(self.base + p.0)?;
-            return Ok((value, pos + p.1));
+            let target = self.base.checked_add(p.0).ok_or(())?;
+            let (value, _) = self.decode_depth(target, depth + 1)?;
+            return Ok((value, pos.checked_add(p.1).ok_or(())?));
         }
         if kind == 0 {
             kind = 7 + self.byte(pos)?;
-            pos += 1;
+            pos = pos.checked_add(1).ok_or(())?;
         }
         let mut size = (ctrl & 0x1f) as usize;
         if kind != 14 {
             size = match size {
-                29 => { pos += 1; 29 + self.byte(pos - 1)? as usize }
-                30 => { pos += 2; 285 + self.uint(pos - 2, 2)? as usize }
-                31 => { pos += 3; 65_821 + self.uint(pos - 3, 3)? as usize }
+                29 => { pos = pos.checked_add(1).ok_or(())?; 29 + self.byte(pos - 1)? as usize }
+                30 => { pos = pos.checked_add(2).ok_or(())?; 285 + self.uint(pos - 2, 2)? as usize }
+                31 => { pos = pos.checked_add(3).ok_or(())?; 65_821 + self.uint(pos - 3, 3)? as usize }
                 n => n,
             };
         }
         match kind {
             2 => {
-                let s = self.buf.get(pos..pos + size).ok_or(())?;
-                Ok((Value::Str(String::from_utf8_lossy(s).into_owned()), pos + size))
+                let end = pos.checked_add(size).ok_or(())?;
+                let s = self.buf.get(pos..end).ok_or(())?;
+                Ok((Value::Str(String::from_utf8_lossy(s).into_owned()), end))
             }
-            3 => Ok((Value::Float(f64::from_bits(self.uint(pos, 8)?)), pos + 8)),
-            4 => Ok((Value::Bytes, pos + size)),
+            3 => Ok((Value::Float(f64::from_bits(self.uint(pos, 8)?)), pos.checked_add(8).ok_or(())?)),
+            4 => {
+                let end = pos.checked_add(size).ok_or(())?;
+                self.buf.get(pos..end).ok_or(())?;
+                Ok((Value::Bytes, end))
+            }
             5 | 6 | 9 | 10 => {
-                let n = if size > 8 { self.uint(pos + size - 8, 8)? } else { self.uint(pos, size)? };
-                Ok((Value::Uint(n), pos + size))
+                let end = pos.checked_add(size).ok_or(())?;
+                let n = if size > 8 { self.uint(end - 8, 8)? } else { self.uint(pos, size)? };
+                Ok((Value::Uint(n), end))
             }
             8 => {
+                let end = pos.checked_add(size).ok_or(())?;
                 let n = self.uint(pos, size)? as u32;
                 let n = if size == 4 { n as i32 as i64 } else { n as i64 };
-                Ok((Value::Int(n), pos + size))
+                Ok((Value::Int(n), end))
             }
             7 => {
                 let mut map = Vec::with_capacity(size.min(64));
                 for _ in 0..size {
-                    let (k, next) = self.decode(pos)?;
-                    let (v, next) = self.decode(next)?;
+                    let (k, next) = self.decode_depth(pos, depth + 1)?;
+                    let (v, next) = self.decode_depth(next, depth + 1)?;
                     pos = next;
                     if let Value::Str(k) = k {
                         map.push((k, v));
@@ -220,14 +237,14 @@ impl Decoder<'_> {
             11 => {
                 let mut list = Vec::with_capacity(size.min(64));
                 for _ in 0..size {
-                    let (v, next) = self.decode(pos)?;
+                    let (v, next) = self.decode_depth(pos, depth + 1)?;
                     pos = next;
                     list.push(v);
                 }
                 Ok((Value::Array(list), pos))
             }
             14 => Ok((Value::Bool(size != 0), pos)),
-            15 => Ok((Value::Float(f32::from_bits(self.uint(pos, 4)? as u32) as f64), pos + 4)),
+            15 => Ok((Value::Float(f32::from_bits(self.uint(pos, 4)? as u32) as f64), pos.checked_add(4).ok_or(())?)),
             _ => Err(()),
         }
     }
@@ -309,6 +326,13 @@ mod tests {
         assert_eq!(country(&Value::Array(vec![Value::Str("RU".into())])), Some("RU".into()));
         let m = Value::Map(vec![("country".into(), Value::Map(vec![("iso_code".into(), Value::Str("DE".into()))]))]);
         assert_eq!(country(&m), Some("DE".into()));
+    }
+
+    #[test]
+    fn rejects_cyclic_pointer_without_overflow() {
+        // Pointer type (kind=1, ss=0, offset=0) pointing directly back to offset 0.
+        let cyclic = [0x20u8, 0x00];
+        assert!(Decoder { buf: &cyclic, base: 0 }.decode(0).is_err());
     }
 
     /// Real database from the core's home, when present.

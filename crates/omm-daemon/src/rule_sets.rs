@@ -16,15 +16,21 @@ fn bad(m: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::BadRequest, m)
 }
 
+/// Whether a logic rule expression contains an exact `RULE-SET,<set>` leaf.
+fn logic_uses_set(expr: &str, set: &str) -> bool {
+    omm_config::rules::logic_parts(expr)
+        .map(|parts| parts.into_iter().any(|p| p.kind == MatchKind::RuleSet && p.value == set))
+        .unwrap_or(false)
+}
+
 /// The user's rules that name `set`.
 async fn users_of(state: &State, set: &str) -> Vec<String> {
     let rules = state.config.rules().await.map(|(r, _)| r).unwrap_or_default();
-    let needle = format!("RULE-SET,{set}");
     rules
         .into_iter()
         .filter(|s| match s.rule.kind {
             MatchKind::RuleSet => s.rule.value == set,
-            k if k.is_logic() => s.rule.value.contains(&needle),
+            k if k.is_logic() => logic_uses_set(&s.rule.value, set),
             _ => false,
         })
         .map(|s| s.rule.line())
@@ -43,7 +49,14 @@ async fn reachable(state: &State, url: &str) -> Result<(), RpcError> {
             }
         }
         let Ok(client) = b.build() else { continue };
-        match client.head(url).send().await {
+        let resp = match client.head(url).send().await {
+            // Some hosts and signed URLs reject HEAD while serving GET.
+            Ok(r) if matches!(r.status().as_u16(), 403 | 405 | 501) => {
+                client.get(url).header(reqwest::header::RANGE, "bytes=0-0").send().await
+            }
+            other => other,
+        };
+        match resp {
             Ok(r) if r.status().is_success() => return Ok(()),
             Ok(r) => last = format!("HTTP {}", r.status()),
             Err(e) => last = e.without_url().to_string(),
@@ -53,11 +66,6 @@ async fn reachable(state: &State, url: &str) -> Result<(), RpcError> {
         }
     }
     Err(RpcError::new(ErrorCode::Fetch, format!("{url}: {last}")))
-}
-
-async fn save(state: &Arc<State>, sets: Vec<RuleSet>) -> Result<(), RpcError> {
-    let patch = json!({ "rule-sets": serde_json::to_value(sets).map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))? });
-    state.config.set_settings(state, patch).await.map(drop)
 }
 
 async fn list(state: &State) -> Value {
@@ -99,7 +107,7 @@ pub async fn rpc(state: &Arc<State>, method: &str, params: Value) -> Result<Valu
                 (None, None) => return Err(bad("a catalog name or a rule set is required")),
             };
             set.validate().map_err(|e| bad(e.to_string()))?;
-            let mut sets = state.config.settings().await.rule_sets;
+            let sets = state.config.settings().await.rule_sets;
             let taken = state.core.rule_providers().await.map(|p| p.providers.contains_key(&set.name)).unwrap_or(false);
             let ours = sets.iter().any(|s| s.name == set.name);
             if ours {
@@ -111,8 +119,15 @@ pub async fn rpc(state: &Arc<State>, method: &str, params: Value) -> Result<Valu
             }
             reachable(state, &set.url).await?;
             let name = set.name.clone();
-            sets.push(set);
-            save(state, sets).await?;
+            state
+                .config
+                .update_settings(state, |settings| {
+                    if !settings.rule_sets.iter().any(|s| s.name == set.name) {
+                        settings.rule_sets.push(set);
+                    }
+                    Ok(())
+                })
+                .await?;
             return Ok(json!({ "name": name, "list": list(state).await }));
         }
         "rule_sets.remove" => {
@@ -125,13 +140,17 @@ pub async fn rpc(state: &Arc<State>, method: &str, params: Value) -> Result<Valu
             if !users.is_empty() {
                 return Err(RpcError::new(ErrorCode::Conflict, format!("rules still use {name}: {}", users.join("; "))));
             }
-            let mut sets = state.config.settings().await.rule_sets;
-            let before = sets.len();
-            sets.retain(|s| s.name != name);
-            if sets.len() == before {
-                return Err(RpcError::new(ErrorCode::NotFound, format!("no rule set of yours named {name}")));
-            }
-            save(state, sets).await?;
+            state
+                .config
+                .update_settings(state, |settings| {
+                    let before = settings.rule_sets.len();
+                    settings.rule_sets.retain(|s| s.name != name);
+                    if settings.rule_sets.len() == before {
+                        return Err(RpcError::new(ErrorCode::NotFound, format!("no rule set of yours named {name}")));
+                    }
+                    Ok(())
+                })
+                .await?;
         }
         "rule_sets.refresh" => {
             #[derive(Deserialize)]
@@ -144,4 +163,16 @@ pub async fn rpc(state: &Arc<State>, method: &str, params: Value) -> Result<Valu
         _ => return Err(RpcError::new(ErrorCode::UnknownMethod, method.to_owned())),
     }
     Ok(list(state).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logic_uses_set_is_exact() {
+        assert!(logic_uses_set("((RULE-SET,ru),(DOMAIN,example.org))", "ru"));
+        assert!(!logic_uses_set("((RULE-SET,ru-blocked),(DOMAIN,example.org))", "ru"));
+        assert!(!logic_uses_set("((DOMAIN-SUFFIX,ru))", "ru"));
+    }
 }

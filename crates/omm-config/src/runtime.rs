@@ -35,12 +35,20 @@ impl Runtime {
     /// Run `mihomo -t` on a candidate placed in the core's home, so relative
     /// provider paths and geo data resolve exactly as they will live.
     pub async fn validate(&self, yaml: &str) -> Result<()> {
+        use std::io::Write;
+
         let home = self.paths.runtime();
-        let candidate = home.join(".candidate.yaml");
-        write_atomic(&candidate, yaml.as_bytes())?;
-        let run = Command::new(&self.binary).arg("-t").arg("-d").arg(&home).arg("-f").arg(&candidate).kill_on_drop(true).output();
+        std::fs::create_dir_all(&home).map_err(|e| Error::io(&home, e))?;
+        // Removed automatically on drop, including if this future is cancelled.
+        let mut candidate = tempfile::Builder::new()
+            .prefix(".candidate-")
+            .suffix(".yaml")
+            .tempfile_in(&home)
+            .map_err(|e| Error::io(&home, e))?;
+        candidate.write_all(yaml.as_bytes()).map_err(|e| Error::io(candidate.path(), e))?;
+        let run = Command::new(&self.binary).arg("-t").arg("-d").arg(&home).arg("-f").arg(candidate.path()).kill_on_drop(true).output();
         let result = tokio::time::timeout(VALIDATE_TIMEOUT, run).await;
-        let _ = std::fs::remove_file(&candidate);
+        drop(candidate);
 
         let out = match result {
             Err(_) => return Err(Error::Rejected(format!("validation timed out after {VALIDATE_TIMEOUT:?}"))),

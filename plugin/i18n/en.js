@@ -818,6 +818,11 @@ var strings = {
   globalOverrides: "Global overrides", updateAll: "Update all",
   addPlaceholder: "https://… subscription or path to YAML", add: "Add",
   profileAdded: "Profile added", profileSelected: "Active profile: %1",
+  profileExport: "Download profile",
+  profileExportOriginal: "Original YAML", profileExportOriginalHint: "The local file or latest saved copy of the subscription",
+  profileExportEffective: "With overrides and rules", profileExportEffectiveHint: "Includes active manual and automatic rules",
+  profileExportLocalPath: "Choose a local file to save the profile",
+  profileExportSaved: "Profile saved: %1", profileExportSkipped: "Rules skipped (target missing): %1",
   remote: "subscription", local: "local", active: "active", use: "Use",
   overridesHint: "Overrides opened in the editor; press Apply config after saving",
   noProfiles: "No profiles — add a subscription",
@@ -882,6 +887,14 @@ var strings = {
   keySelect: "select", keyCheck: "check", keyCheckAll: "check all", keyEdit: "edit", keyReorder: "move", keyDelete: "delete",
 
   settingsFootnote: "The core's controller is reachable only through a unix socket, without a password or TCP. Changes apply at once, validated with mihomo -t.",
+
+  compareNodes: "Compare nodes",
+  compareUrls: "Custom URLs",
+  compareUrlsHint: "Separate HTTP or HTTPS addresses with spaces. Nodes with fewer failed requests rank first, then the lowest median latency.",
+  compareDcHint: "Nodes rank by failed requests to DC2, then DC4, then by their combined latency.",
+  compareRepeats: "Attempts per address",
+  compareResultLegend: "Median latency / failed requests (%)",
+  compareUseOrder: "Use this order in draft",
 
   never: "never", justNow: "just now", minAgo: "%1 min ago", hAgo: "%1 h ago", dAgo: "%1 d ago",
   unitB: "B", unitKB: "KB", unitMB: "MB", unitGB: "GB", unitTB: "TB", perSec: "/s"

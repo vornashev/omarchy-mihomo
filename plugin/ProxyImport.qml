@@ -59,8 +59,13 @@ Item {
   FileDialog {
     id: fileDialog
     title: MihomoI18n.t("proxyOpenFile")
+    options: FileDialog.DontUseNativeDialog
+    popupType: Popup.Item
     nameFilters: ["Proxy files (*.yaml *.yml *.conf *.txt)", "All files (*)"]
-    onAccepted: root.filePath = decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ""))
+    onAccepted: {
+      try { root.filePath = decodeURIComponent(String(selectedFile).replace(/^file:\/\/(localhost)?/, "")); }
+      catch (e) { root.error = e.message; }
+    }
   }
   readonly property bool typing: true
   signal cancelled
@@ -241,8 +246,9 @@ Item {
             text: MihomoI18n.t("proxyPaste")
             onClicked: {
               root.filePath = "";
-              inputArea.paste();
               inputArea.forceActiveFocus();
+              inputArea.paste();
+              root.inputText = inputArea.text;
             }
           }
           Txt {

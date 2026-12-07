@@ -113,8 +113,14 @@ Rectangle {
     anchors.verticalCenter: parent.verticalCenter
     text: "*."; faint: true
   }
+  MouseArea {
+    anchors.fill: parent
+    cursorShape: Qt.IBeamCursor
+    onPressed: function(mouse) { input.forceActiveFocus(); mouse.accepted = false }
+  }
   TextInput {
     id: input
+    selectByMouse: true
     anchors.left: prefix.visible ? prefix.right : parent.left
     anchors.leftMargin: prefix.visible ? 0 : Style.space(10)
     anchors.right: tabKey.left; anchors.rightMargin: Style.space(8)
@@ -163,7 +169,6 @@ Rectangle {
     border.color: Util.alpha(Commons.Color.popups.text, 0.15)
     Txt { id: tabLabel; anchors.centerIn: parent; text: "Tab"; faint: true; font.pixelSize: Style.font.caption }
   }
-  MouseArea { anchors.fill: parent; cursorShape: Qt.IBeamCursor; onClicked: input.forceActiveFocus(); propagateComposedEvents: true }
 
   Popup {
     id: popup

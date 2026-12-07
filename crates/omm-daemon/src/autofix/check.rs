@@ -8,12 +8,17 @@ pub async fn check(state: Arc<State>, host: String) {
         return;
     };
     let settings = state.autofix.lock().unwrap().settings.clone();
-    let rules = state
-        .config
-        .rules()
-        .await
-        .map(|(r, _)| r)
-        .unwrap_or_default();
+    let Ok((rules, _)) = state.config.rules().await else {
+        tracing::warn!(host, "autofix: cannot read user rules; skipping check");
+        let t = now();
+        state.autofix.lock().unwrap().update(&host, t, |f| {
+            if f.state == FixState::Checking {
+                f.state = FixState::Dismissed;
+                f.until = Some(t + RECHECK_MS);
+            }
+        });
+        return;
+    };
     if let Some(protect) = protection(&fix, &settings, &rules) {
         tracing::info!(
             host,
@@ -137,22 +142,36 @@ pub(super) fn protection(
         });
     }
     // The user's own rule, by any match the log lets us check: the rule the
-    // core reported, or the host, process and port of the connection.
+    // core reported, or the host, every observed process, and port.
     let ip = fix.host.parse::<IpAddr>().ok();
-    let conn = omm_config::rules::Conn {
-        host: &fix.host,
-        ip,
-        dst_port: fix.port,
-        process: fix.apps.first().map(String::as_str).unwrap_or_default(),
-        ..Default::default()
-    };
     let reported = fix.was_rule.to_ascii_lowercase();
+    let matches_any_app = |rule: &UserRule| {
+        if fix.apps.is_empty() {
+            let conn = omm_config::rules::Conn {
+                host: &fix.host,
+                ip,
+                dst_port: fix.port,
+                ..Default::default()
+            };
+            return rule.matches(&conn) == Some(true);
+        }
+        fix.apps.iter().any(|app| {
+            let conn = omm_config::rules::Conn {
+                host: &fix.host,
+                ip,
+                dst_port: fix.port,
+                process: app.as_str(),
+                ..Default::default()
+            };
+            rule.matches(&conn) == Some(true)
+        })
+    };
     let own = rules
         .iter()
         .filter(|s| s.rule.enabled && s.source != SOURCE)
         .find(|s| {
             format!("{}({})", s.rule.core_type(), s.rule.value).to_ascii_lowercase() == reported
-                || s.rule.matches(&conn) == Some(true)
+                || matches_any_app(&s.rule)
         });
     if let Some(s) = own {
         return Some(Protect {

@@ -82,8 +82,28 @@ Item {
     else if (t === "g" && rows[cursor] && rows[cursor].group) toggleGroup(rows[cursor].group)
   }
 
+  function matchingIgnore(p) {
+    var host = (p.host || "").toLowerCase()
+    for (var i = 0; i < ignores.length; i++) {
+      var ig = ignores[i]
+      var val = (ig.value || "").toLowerCase()
+      if (ig.kind === "host" && host === val) return ig
+      if (ig.kind === "suffix" && (host === val || host.endsWith("." + val))) return ig
+      if (ig.kind === "app" && p.apps && p.apps[ig.value] !== undefined) return ig
+    }
+    return null
+  }
+
   function hide(p) {
-    if (p.hidden) { tab = "hidden"; return }
+    if (p.hidden) {
+      var ig = matchingIgnore(p)
+      if (!ig) { tab = "hidden"; return }
+      svc.request("problems.unhide", { id: ig.id }, function(r, err) {
+        if (err) panel.notify(err.message)
+        reload()
+      })
+      return
+    }
     svc.request("problems.hide", { kind: "host", value: p.host }, function(r, err) {
       if (err) panel.notify(err.message)
       else panel.notify(MihomoI18n.t("hiddenToast").arg(p.host))

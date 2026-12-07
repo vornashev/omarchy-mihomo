@@ -177,6 +177,14 @@ Rectangle {
       page.kind = ""
       verify(page.rows.length > 0)
     }
+    function test_unhide_hidden_problem_calls_problems_unhide() {
+      page.ignores = [{ id: 42, kind: "host", value: "api.example.com" }]
+      var p = problem("api.example.com", "AI", "DomainSuffix", "example.com", 2, false)
+      p.hidden = true
+      mockService.calls = []
+      page.hide(p)
+      verify(mockService.calls.some(function(c) { return c.method === "problems.unhide" && c.params.id === 42 }))
+    }
     function test_visuals() {
       wait(80)
       grabImage(scene).save("/tmp/omm-problems-table.png")

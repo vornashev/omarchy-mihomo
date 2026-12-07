@@ -127,16 +127,31 @@ impl Manager {
                             .map(|m| (name.to_owned(), m)),
                     );
                 } else if let Some(path) = p.get("path").and_then(Yaml::as_str) {
-                    let path = self.paths.runtime().join(path);
-                    if std::fs::metadata(&path).is_ok_and(|m| m.len() < 8 * 1024 * 1024)
-                        && let Ok(text) = std::fs::read_to_string(path)
-                        && let Ok(doc) = yaml::parse_mapping(&text, "provider")
-                    {
-                        result.extend(
-                            nodes::definitions(&doc, false)
-                                .into_iter()
-                                .map(|m| (name.to_owned(), m)),
-                        );
+                    let candidate = Path::new(path);
+                    let safe_rel = !candidate.is_absolute()
+                        && !candidate.components().any(|c| {
+                            matches!(
+                                c,
+                                std::path::Component::ParentDir
+                                    | std::path::Component::RootDir
+                                    | std::path::Component::Prefix(_)
+                            )
+                        });
+                    if safe_rel {
+                        let runtime_dir = self.paths.runtime();
+                        let joined = runtime_dir.join(candidate);
+                        if let (Ok(base), Ok(real)) = (std::fs::canonicalize(&runtime_dir), std::fs::canonicalize(&joined))
+                            && real.starts_with(&base)
+                            && std::fs::metadata(&real).is_ok_and(|m| m.is_file() && m.len() < 8 * 1024 * 1024)
+                            && let Ok(text) = std::fs::read_to_string(&real)
+                            && let Ok(doc) = yaml::parse_mapping(&text, "provider")
+                        {
+                            result.extend(
+                                nodes::definitions(&doc, false)
+                                    .into_iter()
+                                    .map(|m| (name.to_owned(), m)),
+                            );
+                        }
                     }
                 }
             }
@@ -163,8 +178,10 @@ impl Manager {
             catalog["supported"] = json!(nodes::supports_catalog(&version));
             return Ok(catalog);
         }
-        let inner = self.inner.lock().await;
-        let v = self.proxy_view(&inner)?;
+        let v = {
+            let inner = self.inner.lock().await;
+            self.proxy_view(&inner)?
+        };
         if let Some(id) = params.get("profile_id").and_then(Value::as_str)
             && id != v.profile.id
         {
@@ -284,8 +301,10 @@ impl Manager {
     }
 
     pub async fn proxy_history(&self, method: &str, params: Value) -> Result<Value, RpcError> {
-        let inner = self.inner.lock().await;
-        let v = self.proxy_view(&inner)?;
+        let v = {
+            let inner = self.inner.lock().await;
+            self.proxy_view(&inner)?
+        };
         if params.get("profile_id").and_then(Value::as_str) != Some(&v.profile.id) {
             return Err(RpcError::new(ErrorCode::Conflict, "Profile changed"));
         }

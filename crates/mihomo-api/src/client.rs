@@ -19,6 +19,7 @@ use crate::model::*;
 const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_STREAM_LINE: usize = 4 * 1024 * 1024;
 
 /// Handle to one mihomo core. Cheap to clone; every request opens a fresh
 /// connection, which costs next to nothing on a unix socket and keeps the
@@ -93,7 +94,9 @@ impl Client {
 
     /// Open a streaming endpoint (`/logs`, `/traffic`, `/memory`).
     pub async fn stream(&self, uri: &str) -> Result<LineStream> {
-        let resp = self.send(Method::GET, uri, None).await?;
+        let resp = tokio::time::timeout(DEFAULT_TIMEOUT, self.send(Method::GET, uri, None))
+            .await
+            .map_err(|_| Error::Timeout(DEFAULT_TIMEOUT))??;
         Ok(LineStream { body: resp.into_body(), buf: BytesMut::new() })
     }
 
@@ -232,6 +235,9 @@ impl LineStream {
             match self.body.frame().await {
                 Some(frame) => {
                     if let Ok(data) = frame?.into_data() {
+                        if self.buf.len().saturating_add(data.len()) > MAX_STREAM_LINE {
+                            return Err(Error::Status { status: 413, message: "stream frame exceeds size limit".into() });
+                        }
                         self.buf.extend_from_slice(&data);
                     }
                 }

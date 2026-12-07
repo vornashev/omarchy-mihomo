@@ -12,6 +12,7 @@ Column {
   required property var form
   width: parent.width
   spacing: Style.space(12)
+  ProxyGroupCompare { width: parent.width; form: section.form }
   Txt {
     text: MihomoI18n.t("proxyHealthUrl")
   }

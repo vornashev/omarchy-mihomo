@@ -100,18 +100,27 @@ Item {
     panel: root.panel
   }
 
-  CoreSettings {
-    id: core
-    objectName: "coreSettings"
+  Flickable {
     visible: root.panel.settingsTab === "core"
     anchors.top: header.bottom
     anchors.topMargin: Style.space(16)
     anchors.left: parent.left
     anchors.right: parent.right
-    svc: root.svc
-    panel: root.panel
-    settings: root.s
-    onSave: function(patch) { root.save(patch) }
+    anchors.bottom: parent.bottom
+    contentHeight: core.implicitHeight
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+    CoreSettings {
+      id: core
+      objectName: "coreSettings"
+      width: parent.width - Style.space(8)
+      svc: root.svc
+      panel: root.panel
+      settings: root.s
+      onSave: function(patch) { root.save(patch) }
+    }
   }
 
   Flickable {
@@ -186,6 +195,7 @@ Item {
         Mihomo.Switch {
           id: sw
           anchors.verticalCenter: parent.verticalCenter
+          enabled: !root.saving
           checked: modelData.on
           onToggled: {
             var p = {}
@@ -241,14 +251,14 @@ Item {
     Row {
       spacing: Style.space(16)
       Txt { text: MihomoI18n.t("mixedPort"); width: Style.space(200); anchors.verticalCenter: parent.verticalCenter }
-      Field { id: portField; width: Style.space(100); onAccepted: { var n = parseInt(text); if (n > 0 && n < 65536) root.save({ "mixed-port": n }); input.focus = false; root.panel.forceKeys() } }
+      Field { id: portField; width: Style.space(100); onAccepted: { var n = parseInt(text); if (n > 0 && n < 65536) root.save({ "mixed-port": n }); input.focus = false; root.panel.forceKeys() } onEscaped: { input.focus = false; root.panel.forceKeys() } }
       Txt { text: MihomoI18n.t("enterToSave"); faint: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
     }
 
     Row {
       spacing: Style.space(16)
       Txt { text: MihomoI18n.t("updateInterval"); width: Style.space(200); anchors.verticalCenter: parent.verticalCenter }
-      Field { id: intervalField; width: Style.space(100); onAccepted: { var n = parseInt(text); if (n >= 0) root.save({ "update-interval-hours": n }); input.focus = false; root.panel.forceKeys() } }
+      Field { id: intervalField; width: Style.space(100); onAccepted: { var n = parseInt(text); if (n >= 0) root.save({ "update-interval-hours": n }); input.focus = false; root.panel.forceKeys() } onEscaped: { input.focus = false; root.panel.forceKeys() } }
       Txt { text: MihomoI18n.t("hours0off"); faint: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
     }
 
@@ -271,7 +281,7 @@ Item {
       Row {
         width: parent.width
         spacing: Style.space(8)
-        Field { id: backupPath; objectName: "backupPath"; width: parent.width - exportBtn.width - importBtn.width - Style.space(16); placeholder: MihomoI18n.t("backupPathHint") }
+        Field { id: backupPath; objectName: "backupPath"; width: parent.width - exportBtn.width - importBtn.width - Style.space(16); placeholder: MihomoI18n.t("backupPathHint"); onEscaped: { input.focus = false; root.panel.forceKeys() } }
         Btn {
           id: exportBtn
           objectName: "backupExport"

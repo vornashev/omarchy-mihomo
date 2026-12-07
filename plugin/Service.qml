@@ -216,9 +216,14 @@ Item {
 
   property int nextId: 1
   property var pending: ({})
-  // Bumped by the panel whenever it swaps pages; replies to a page that is
-  // gone are dropped instead of writing into a destroyed object.
+  // Bumped by the panel whenever it swaps pages or closes; replies to a page
+  // that is gone are dropped instead of writing into a destroyed object.
   property int pageGeneration: 0
+  onPageGenerationChanged: {
+    for (var id in pending) {
+      if (pending[id].gen !== -1 && pending[id].gen !== pageGeneration) delete pending[id]
+    }
+  }
 
   // `keep`: deliver the reply even if the panel changed pages meanwhile.
   function request(method, params, callback, keep) {
@@ -296,6 +301,7 @@ Item {
     }
     onConnectionStateChanged: {
       if (connected) {
+        retry.stop()
         retry.interval = 500
         root.subscribe()
         root.loadAutofix()
@@ -305,6 +311,11 @@ Item {
         root.pending = {}
         for (var id in calls) if (calls[id].gen === -1 || calls[id].gen === root.pageGeneration) calls[id].cb(null, { code: "core_unavailable", message: MihomoI18n.t("daemonDown") })
         root.status = null
+        root.fixes = {}
+        root.problemCounts = { "new": 0, "visible": 0, "hidden": 0 }
+        root.logLines = []
+        root.automation = null
+        root.traffic = { up: 0, down: 0 }
         retry.start()
       }
     }

@@ -11,6 +11,7 @@ Item {
   property var panel
   property var sets: null
   property string busy: ""
+  readonly property bool typing: input.input.activeFocus
   readonly property var mine: sets && sets.mine ? sets.mine : []
   readonly property var profile: sets && sets.profile ? sets.profile : []
 
@@ -69,6 +70,7 @@ Item {
           width: parent.width - behavior.width - addBtn.width - Style.space(16)
           placeholder: MihomoI18n.t("ruleSetsCatalog")
           onAccepted: root.add()
+          onEscaped: { input.focus = false; if (root.panel) root.panel.forceKeys() }
         }
         Seg {
           id: behavior

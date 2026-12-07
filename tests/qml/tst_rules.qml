@@ -277,6 +277,34 @@ Rectangle {
       page.activate()
       compare(mockPanel.opened.rule.id, 3)
       compare(mockPanel.opened.duplicate, undefined)
+
+      // While viewing history or rule sets, list shortcuts must not touch hidden rules.
+      page.showHistory = true
+      mockService.calls = []
+      page.remove()
+      page.activate()
+      page.textKey(" ")
+      compare(mockService.calls.length, 0)
+      page.showHistory = false
+      page.showSets = true
+      var setsInput = find(page, "ruleSetsInput")
+      verify(setsInput)
+      setsInput.input.forceActiveFocus()
+      tryCompare(page, "typing", true)
+    }
+
+    function test_editor_warns_on_existing_duplicate_rule() {
+      mockPanel.editing = { from: "rules", kind: "domain-suffix", value: "x.com", full: true }
+      var e = createTemporaryObject(editorComponent, scene)
+      verify(e)
+      e.preview = { value: "x.com", line: "DOMAIN-SUFFIX,x.com,AI", existing: { id: 3, target: "AI" }, coverage: { connections: 1, seen: 0, unknown: false, routes: [] } }
+      verify(e.previewText().indexOf("AI") !== -1)
+      compare(e.previewTone, "warn")
+      // Editing that same rule itself must not warn about itself.
+      mockPanel.editing = { from: "rules", rule: { id: 3, kind: "domain-suffix", value: "x.com", target: "AI" }, full: true }
+      var same = createTemporaryObject(editorComponent, scene)
+      same.preview = { value: "x.com", line: "DOMAIN-SUFFIX,x.com,AI", existing: { id: 3, target: "AI" }, coverage: { connections: 1, seen: 0, unknown: false, routes: [] } }
+      compare(same.previewTone, "ok")
     }
   }
 }

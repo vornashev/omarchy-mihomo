@@ -88,6 +88,7 @@ Item {
       icon: Icons.search
       placeholder: MihomoI18n.t("filter")
       onTextChanged: root.search = text
+      onAccepted: { input.focus = false; root.panel.forceKeys() }
       onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
     }
     Item { width: Style.space(8); height: 1 }
@@ -210,5 +211,6 @@ Item {
     Shortcut { sequence: "Shift+R"; enabled: connMenu.visible; onActivated: { connMenu.close(); root.ruleFor(connMenu.conn, RuleModels.quickDefault(connMenu.origin), true) } }
     Shortcut { sequence: "L"; enabled: connMenu.visible; onActivated: { connMenu.close(); root.panel.showLogs(connMenu.origin.host || connMenu.origin.ip) } }
     Shortcut { sequence: "Ctrl+C"; enabled: connMenu.visible; onActivated: { connMenu.close(); root.copyHost(connMenu.conn) } }
+    Shortcut { sequence: "Delete"; enabled: connMenu.visible; onActivated: { connMenu.close(); root.closeConn(connMenu.conn) } }
   }
 }

@@ -26,6 +26,7 @@ Rectangle {
   QtObject {
     id: mockService
     property var calls: []
+    property var handleProbe: null
     property bool failSave: false
     property bool failPreview: false
     property bool offline: false
@@ -215,6 +216,8 @@ Rectangle {
           code: "config",
           message: "Invalid node"
         } : null);
+      else if (method === "proxies.delay" && handleProbe)
+        handleProbe(params, callback);
       else if (method === "proxies.delay")
         callback({
           delay: 48
@@ -299,6 +302,7 @@ Rectangle {
     when: windowShown
     function init() {
       mockService.calls = [];
+      mockService.handleProbe = null;
       mockService.failSave = false;
       mockService.failPreview = false;
       mockService.offline = false;
@@ -665,6 +669,85 @@ Rectangle {
       compare(call.method, "proxy_groups.save");
       compare(call.params.definition.proxies, ["DIRECT", "FI"]);
       compare(call.params.definition.future.keep, true);
+    }
+    function comparisonEditor() {
+      return createTemporaryObject(editorComponent, scene, {
+        group: true, section: "health", original: "G",
+        draft: { name: "G", type: "fallback", proxies: ["A", "B"], timeout: 3200, future: { keep: true } }
+      });
+    }
+    function test_compare_uses_displayed_order_in_draft() {
+      var editor = comparisonEditor();
+      var compareForm = findChild(editor, "proxy-group-compare");
+      compareForm.expanded = true;
+      compareForm.preset = "telegram";
+      var probes = 0;
+      mockService.handleProbe = function(params, reply) {
+        ++probes;
+        compare(params.timeout, 3200);
+        // A is fast, but fails every DC2 request. B wins on reliability.
+        var dc2 = params.url === "http://149.154.167.51/";
+        reply({ delay: params.name === "B" ? 70 : dc2 ? 0 : 10 }, null);
+      };
+      compareForm.start();
+      compare(probes, 30);
+      compare(compareForm.results.map(row => row.name), ["B", "A"]);
+      compare(compareForm.results[1].cells[1].percent, 100);
+      compare(compareForm.results[1].cells[1].ms, null);
+      compare(editor.dirty, false);
+      var calls = mockService.calls.length;
+      compareForm.useOrder();
+      compare(mockService.calls.length, calls);
+      compare(editor.draft.proxies, ["B", "A"]);
+      compare(editor.draft.timeout, 3200);
+      verify(editor.draft.future.keep);
+      verify(editor.dirty);
+    }
+    function test_compare_ignores_obsolete_replies() {
+      var editor = comparisonEditor();
+      var compareForm = findChild(editor, "proxy-group-compare");
+      compareForm.expanded = true;
+      compareForm.addresses = "https://one.test/ http://two.test/ https://one.test/";
+      compare(compareForm.targets.length, 2);
+      var pending = [];
+      mockService.handleProbe = function(params, reply) { pending.push(reply); };
+      compareForm.start();
+      compare(pending.length, 4);
+      editor.setField("proxies", ["A", "C"]);
+      pending.forEach(reply => reply({ delay: 25 }, null));
+      compare(compareForm.results, []);
+      verify(!compareForm.job);
+      mockService.handleProbe = function(params, reply) {
+        var fail = params.name === "A" && params.url === "http://two.test/";
+        reply({ delay: fail ? 0 : 10 }, null);
+      };
+      compareForm.start();
+      compare(compareForm.results.map(row => row.name), ["C", "A"]);
+      compare(compareForm.results[1].cells[1].failed, 3);
+      compareForm.addresses = "invalid http://two.test/";
+      compare(compareForm.targets.length, 0);
+      verify(!compareForm.canReorder);
+    }
+    function test_compare_survives_node_error_and_keeps_results_on_use_order() {
+      var editor = comparisonEditor();
+      var compareForm = findChild(editor, "proxy-group-compare");
+      compareForm.expanded = true;
+      compareForm.samples = 1;
+      mockService.handleProbe = function(params, reply) {
+        if (params.name === "A") reply(null, { code: "not_found", message: "missing in core" });
+        else reply({ delay: 55 }, null);
+      };
+      compareForm.start();
+      // A failing with a per-node error must not abort B's measurement.
+      compare(compareForm.results.map(row => row.name), ["B", "A"]);
+      compare(compareForm.results[0].cells[0].ms, 55);
+      compare(compareForm.results[1].cells[0].percent, 100);
+      verify(compareForm.canReorder);
+      compareForm.useOrder();
+      compare(editor.draft.proxies, ["B", "A"]);
+      // Applying the ranked order keeps the result table visible while disabling re-apply.
+      compare(compareForm.results.length, 2);
+      verify(!compareForm.canReorder);
     }
     function test_order_and_automatic_membership() {
       compare(Models.moveMember(["FI", "NL", "DIRECT"], 0, 2), ["NL", "DIRECT", "FI"]);

@@ -3,12 +3,52 @@
 
 use super::*;
 
+/// Restores a fix out of [`FixState::Checking`] if the async task running the
+/// check or rollback is cancelled mid-flight (e.g. UI disconnect).
+pub(super) struct CheckingGuard {
+    pub(super) state: Arc<State>,
+    pub(super) host: String,
+    pub(super) restore: FixState,
+    pub(super) done: bool,
+}
+
+impl Drop for CheckingGuard {
+    fn drop(&mut self) {
+        if !self.done {
+            let t = now();
+            let fix = self.state.autofix.lock().unwrap().update(&self.host, t, |f| {
+                if f.state == FixState::Checking {
+                    f.state = self.restore;
+                }
+            });
+            if let Some(fix) = fix {
+                publish(&self.state, &fix);
+            }
+        }
+    }
+}
+
 /// Add the rule for `target` with a trial expiry.
 /// `announce`: send a notice too (not when the user asked for it).
 pub async fn start_trial(
     state: &State,
     host: &str,
     target: &str,
+    announce: bool,
+) -> Result<Fix, RpcError> {
+    apply_route(state, host, target, false, announce).await
+}
+
+/// Save a permanent rule for `target` in one config build/reload (for `autofix.keep`).
+pub(super) async fn keep_permanent(state: &State, host: &str, target: &str) -> Result<Fix, RpcError> {
+    apply_route(state, host, target, true, false).await
+}
+
+async fn apply_route(
+    state: &State,
+    host: &str,
+    target: &str,
+    permanent: bool,
     announce: bool,
 ) -> Result<Fix, RpcError> {
     let trial = state.autofix.lock().unwrap().settings.trial_ms();
@@ -34,9 +74,13 @@ pub async fn start_trial(
             error: o.error.clone(),
             at: fix.checked_at.unwrap_or(t),
         }),
-        lifetime: crate::user_rules::Lifetime {
-            expires: Some(t + trial + GRACE_MS),
-            until_reboot: false,
+        lifetime: if permanent {
+            Default::default()
+        } else {
+            crate::user_rules::Lifetime {
+                expires: Some(t + trial + GRACE_MS),
+                until_reboot: false,
+            }
         },
     };
     let (stored, report) = state
@@ -54,12 +98,12 @@ pub async fn start_trial(
         .lock()
         .unwrap()
         .update(host, t, |f| {
-            f.state = FixState::Trial;
+            f.state = if permanent { FixState::Pinned } else { FixState::Trial };
             f.target = Some(target.to_owned());
             f.rule_id = Some(stored.rule.id);
             f.rule = Some(stored.rule.line());
             f.applied_at = Some(t);
-            f.ends_at = Some(t + trial);
+            f.ends_at = Some(if permanent { t } else { t + trial });
             f.trial_ok = 0;
             f.trial_failed = 0;
             f.until = None;
@@ -93,12 +137,21 @@ pub(super) async fn delete_rule(state: &State, id: i64) -> Result<(), RpcError> 
 
 /// The trial route failed too: remove the rule, look for another route.
 pub async fn roll_back(state: Arc<State>, host: String) {
-    let Some(fix) = state.autofix.lock().unwrap().get(&host) else {
-        return;
+    // Transition out of Trial atomically so neither a second roll_back nor
+    // watch() can race with rule deletion and route re-probing.
+    let fix = {
+        let mut a = state.autofix.lock().unwrap();
+        let Some(f) = a.fixes.get_mut(&host) else {
+            return;
+        };
+        if f.state != FixState::Trial {
+            return;
+        }
+        let snapshot = f.clone();
+        f.state = FixState::Checking;
+        snapshot
     };
-    if fix.state != FixState::Trial {
-        return;
-    }
+    let mut guard = CheckingGuard { state: state.clone(), host: host.clone(), restore: FixState::RolledBack, done: false };
     if let Some(id) = fix.rule_id
         && let Err(e) = delete_rule(&state, id).await
     {
@@ -142,6 +195,7 @@ pub async fn roll_back(state: Arc<State>, host: String) {
         f.target = next;
         f.until = Some(t + QUIET_MS);
     });
+    guard.done = true;
     if let Some(fix) = fix {
         publish(&state, &fix);
         notice(&state, &fix);

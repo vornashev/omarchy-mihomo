@@ -355,7 +355,9 @@ Item {
           if (n.name === item.name)
             n.delay = r.delay;
         });
-        metadata = m;
+        keepScroll(function () {
+          metadata = m;
+        });
       }
       svc.request("proxies.list", null, function (r, e) {
         if (!e)

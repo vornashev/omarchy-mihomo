@@ -95,6 +95,22 @@ pub async fn watch(state: Arc<State>) {
     }
 }
 
+struct FlagGuard {
+    state: Arc<State>,
+    geo: bool,
+}
+
+impl Drop for FlagGuard {
+    fn drop(&mut self) {
+        let mut u = self.state.updates.lock().unwrap();
+        if self.geo {
+            u.geo_updating = false;
+        } else {
+            u.checking = false;
+        }
+    }
+}
+
 /// Ask GitHub for the newest release, direct and then through the core.
 async fn check(state: &Arc<State>) {
     {
@@ -104,6 +120,7 @@ async fn check(state: &Arc<State>) {
         }
         u.checking = true;
     }
+    let _guard = FlagGuard { state: state.clone(), geo: false };
     let mut result = core_bin::resolve(Some("latest"), None).await;
     if result.is_err()
         && let Some(proxy) = crate::config::proxy_of(state)
@@ -112,7 +129,6 @@ async fn check(state: &Arc<State>) {
     }
     {
         let mut u = state.updates.lock().unwrap();
-        u.checking = false;
         u.known.checked_at = now_ms();
         match result {
             Ok(rel) => {
@@ -126,6 +142,7 @@ async fn check(state: &Arc<State>) {
         }
         u.save();
     }
+    drop(_guard);
     let Some(latest) = available(state) else {
         state.request_refresh();
         return;
@@ -153,6 +170,9 @@ pub async fn update_core(state: &Arc<State>) -> Result<(), RpcError> {
 
 /// Put back the core the last update replaced.
 pub async fn rollback(state: &Arc<State>) -> Result<(), RpcError> {
+    if omm_platform::IS_MACOS || !state.config.owns_core(state) {
+        return Err(RpcError::new(ErrorCode::Unsupported, "the core is not ours to roll back"));
+    }
     let dest = core_bin::default_path();
     tokio::task::spawn_blocking(move || core_bin::rollback(&dest))
         .await
@@ -180,8 +200,9 @@ async fn update_geo(state: &Arc<State>) -> Result<(), RpcError> {
         }
         u.geo_updating = true;
     }
+    let _guard = FlagGuard { state: state.clone(), geo: true };
     let result = state.core.update_geo().await;
-    state.updates.lock().unwrap().geo_updating = false;
+    drop(_guard);
     result.map_err(|e| RpcError::new(ErrorCode::Core, e.to_string()))?;
     state.traffic.lock().unwrap().reload_geo();
     Ok(())

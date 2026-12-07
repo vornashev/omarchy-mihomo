@@ -202,7 +202,7 @@ impl Store {
         let pos = self.index.items.iter().position(|p| p.id == id).ok_or_else(|| Error::NoProfile(id.into()))?;
         let p = self.index.items.remove(pos);
         if self.index.current.as_deref() == Some(id) {
-            self.index.current = self.index.items.first().map(|p| p.id.clone());
+            self.index.current = self.index.items.iter().find(|p| !p.draft).map(|p| p.id.clone());
         }
         let _ = std::fs::remove_file(self.paths.profile(id));
         let _ = std::fs::remove_dir_all(self.paths.overrides(id));
@@ -336,5 +336,18 @@ mod tests {
         assert!(p.is_due(12, 100_000 + 12 * 3600));
         p.interval_hours = Some(0);
         assert!(!p.is_due(12, u64::MAX), "0 disables auto update");
+    }
+
+    #[test]
+    fn removing_current_skips_drafts() {
+        let (_d, mut s) = store();
+        let d = s.create_draft("Empty").unwrap();
+        s.insert(local("a"));
+        s.insert(local("b"));
+        assert_eq!(s.index.current.as_deref(), Some("a"));
+        s.remove("a").unwrap();
+        assert_eq!(s.index.current.as_deref(), Some("b"), "draft {} must not become current", d.id);
+        s.remove("b").unwrap();
+        assert_eq!(s.index.current, None);
     }
 }

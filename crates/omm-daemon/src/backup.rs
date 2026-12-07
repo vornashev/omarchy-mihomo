@@ -103,6 +103,10 @@ fn read_scope(dir: &Path) -> BTreeMap<String, String> {
 impl Manager {
     pub async fn export_backup(&self, state: &State, with_profiles: bool) -> Result<Backup, RpcError> {
         let inner = self.inner.lock().await;
+        self.export_backup_locked(&inner, state, with_profiles)
+    }
+
+    fn export_backup_locked(&self, inner: &super::Inner, state: &State, with_profiles: bool) -> Result<Backup, RpcError> {
         let rules = inner
             .rules
             .all()
@@ -144,20 +148,24 @@ impl Manager {
             return Err(bad(format!("backup version {} is newer than this omarchy-mihomo understands", b.version)));
         }
         let automation: crate::autofix::Automation = serde_json::from_value(b.automation.clone()).map_err(|e| bad(format!("automation: {e}")))?;
-        if let Some(p) = &b.profiles
-            && let Some(id) = p.items.iter().map(|i| &i.id).chain(p.overrides.keys()).find(|id| !plain(id))
-        {
-            return Err(bad(format!("unsafe profile id in the backup: {id:?}")));
+        if let Some(p) = &b.profiles {
+            if let Some(id) = p.items.iter().map(|i| &i.id).find(|id| !plain(id) || *id == omm_config::profiles::GLOBAL) {
+                return Err(bad(format!("unsafe profile id in the backup: {id:?}")));
+            }
+            if let Some(scope) = p.overrides.keys().find(|id| !plain(id)) {
+                return Err(bad(format!("unsafe override scope in the backup: {scope:?}")));
+            }
         }
-        let before = self.export_backup(state, true).await?;
+        let mut inner = self.inner.lock().await;
+        let before = self.export_backup_locked(&inner, state, true)?;
         let global_before = before.profiles.as_ref().and_then(|p| p.overrides.get(omm_config::profiles::GLOBAL)).cloned().unwrap_or_default();
         let before_path = self.paths.root.join("backup").join(format!("before-import-{}.json", before.created));
         write(&before_path, &before)?;
 
         let mut report = Report { before: before_path.display().to_string(), ..Default::default() };
-        let mut inner = self.inner.lock().await;
         let old_settings = inner.settings.clone();
         let old_current = inner.store.index.current.clone();
+        let old_sites = state.sites.lock().unwrap().list.clone();
 
         let mut settings = b.settings;
         if b.platform != omm_platform::NAME {
@@ -185,7 +193,7 @@ impl Manager {
                 if !ours {
                     continue;
                 }
-                for (name, text) in files.iter().filter(|(n, _)| plain(n)) {
+                for (name, text) in files.iter().filter(|(n, _)| n.ends_with(".yaml") && plain(n)) {
                     omm_config::paths::write_atomic(&self.paths.overrides(scope).join(name), text.as_bytes()).map_err(cfg_err)?;
                 }
             }
@@ -210,6 +218,7 @@ impl Manager {
             .map(|r| crate::user_rules::NewRule { kind: r.kind, value: r.value, target: r.target, note: r.note, source: r.source, test: None, lifetime: Default::default() })
             .collect();
         let (_, mut changes) = inner.rules.upsert_many(news, now).map_err(db_err)?;
+        report.rules = changes.len();
         for (kind, value) in disabled {
             if let Some(s) = inner.rules.find(kind, &value).map_err(db_err)?
                 && let Some((_, c)) = inner.rules.update(s.rule.id, crate::user_rules::Patch { enabled: Some(false), ..Default::default() }, now).map_err(db_err)?
@@ -217,8 +226,6 @@ impl Manager {
                 changes.push(c);
             }
         }
-        report.rules = changes.len();
-        // Added, never replaced: like rules, kept even if the setup fails to apply.
         report.sites = b.sites.map(|s| state.sites.lock().unwrap().merge(s)).unwrap_or(0);
 
         if inner.store.current().is_none() {
@@ -244,6 +251,9 @@ impl Manager {
             inner.store.index.current = old_current;
             inner.store.save().map_err(cfg_err)?;
             let _ = state.autofix.lock().unwrap().set_settings(old_automation);
+            if report.sites > 0 {
+                state.sites.lock().unwrap().restore(old_sites);
+            }
             if let Err(again) = self.apply_locked(&mut inner, state).await {
                 tracing::warn!("re-apply after a failed import: {}", again.message);
             }
@@ -305,6 +315,10 @@ pub async fn rpc(state: &std::sync::Arc<State>, method: &str, params: Value) -> 
         }
         "backup.import" => {
             let path = export_path(Some(p.path.ok_or_else(|| bad("path is required"))?));
+            let meta = std::fs::metadata(&path).map_err(|e| io(&path, e))?;
+            if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
+                return Err(bad("backup file must be a regular file no larger than 16 MiB"));
+            }
             let text = std::fs::read_to_string(&path).map_err(|e| io(&path, e))?;
             let b: Backup = serde_json::from_str(&text).map_err(|e| bad(format!("{}: {e}", path.display())))?;
             let report = state.config.import_backup(state, b).await?;
@@ -426,5 +440,34 @@ mod tests {
         assert_eq!(civil_date(20_753), "2026-10-27");
         assert!(plain("p6acfcaaf") && plain("merge.yaml"));
         assert!(!plain("../x") && !plain("a/b") && !plain(".hidden") && !plain(""));
+    }
+
+    #[tokio::test]
+    async fn rejects_global_id_rolls_back_sites_and_counts_disabled_once() {
+        let (_src, mut b) = source().await;
+        // Normal import: 2 rules total (one disabled) should report rules == 2, not 3.
+        let dir = tempfile::tempdir().unwrap();
+        let ok_state = state(dir.path(), 0);
+        let report = ok_state.config.import_backup(&ok_state, b.clone()).await.unwrap();
+        assert_eq!(report.rules, 2);
+
+        // Rejected import must roll back merged sites too.
+        let dir2 = tempfile::tempdir().unwrap();
+        let fail_state = state(dir2.path(), 1);
+        let mut with_extra_site = b.clone();
+        with_extra_site.sites = Some(vec![crate::sites::Site {
+            id: "s1".into(),
+            name: "Extra".into(),
+            url: "https://extra.example/".into(),
+            icon: None,
+        }]);
+        let before_sites = fail_state.sites.lock().unwrap().list.clone();
+        assert!(fail_state.config.import_backup(&fail_state, with_extra_site).await.is_err());
+        assert_eq!(fail_state.sites.lock().unwrap().list, before_sites);
+
+        // A profile named "global" must be rejected so it can never touch overrides/global.
+        b.profiles.as_mut().unwrap().items[0].id = "global".into();
+        let err = ok_state.config.import_backup(&ok_state, b).await.unwrap_err();
+        assert!(err.message.contains("unsafe profile id"), "{}", err.message);
     }
 }

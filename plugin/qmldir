@@ -49,8 +49,8 @@ ProxyEditor 1.0 ProxyEditor.qml
 ProxyDiff 1.0 ProxyDiff.qml
 ProxyTabs 1.0 ProxyTabs.qml
 ProxiesPage 1.0 ProxiesPage.qml
+ProxyGroupCompare 1.0 ProxyGroupCompare.qml
 ProxyQuickSwitch 1.0 ProxyQuickSwitch.qml
-Switch 1.0 Switch.qml
 ProxiesToolbar 1.0 ProxiesToolbar.qml
 LogsPage 1.0 LogsPage.qml
 ProxyGroupHealth 1.0 ProxyGroupHealth.qml

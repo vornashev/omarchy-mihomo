@@ -337,12 +337,16 @@ fn restore(tx: &Connection, c: &Change) -> Result<()> {
 }
 
 fn journal(db: &Connection, at: i64, action: Action, rule_id: i64, before: Option<&Stored>, after: Option<&Stored>, reverts: Option<i64>) -> Result<Change> {
+    const MAX_JOURNAL: i64 = 1000;
     let act = serde_json::to_value(&action).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
     db.execute(
         "INSERT INTO rule_changes (at, action, rule_id, before, after, reverts) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![at, act, rule_id, before.map(json), after.map(json), reverts],
     )?;
-    Ok(Change { id: db.last_insert_rowid(), at, action, rule_id, before: before.cloned(), after: after.cloned(), reverts })
+    let id = db.last_insert_rowid();
+    // Keep the journal bounded so automated trials cannot grow state.db forever.
+    db.execute("DELETE FROM rule_changes WHERE id <= ?1 - ?2", params![id, MAX_JOURNAL])?;
+    Ok(Change { id, at, action, rule_id, before: before.cloned(), after: after.cloned(), reverts })
 }
 
 fn change_row(r: &Row) -> Result<Change> {

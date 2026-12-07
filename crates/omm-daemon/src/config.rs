@@ -5,7 +5,8 @@ mod proxy_config;
 pub mod backup;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -17,7 +18,7 @@ use omm_config::runtime::{Runtime, Snapshot};
 use omm_config::settings::Settings;
 use omm_config::yaml::parse_mapping;
 use omm_proto::{ConfigStatus, ErrorCode, ProfileRef, RpcError, topic};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
@@ -43,6 +44,38 @@ struct Inner {
     status: ConfigStatus,
     /// Names rules may target, from the last successful build.
     targets: Vec<String>,
+    /// File stamps written via `save_profile` so `watch_files` does not apply twice.
+    rpc_stamps: HashMap<String, FileStamp>,
+}
+
+impl Inner {
+    fn build_profile(&self, profile: &Profile) -> Result<build::Output, RpcError> {
+        let text = self.store.text(&profile.id).map_err(cfg_err)?;
+        self.build_profile_with_text(profile, &text)
+    }
+
+    fn build_profile_with_text(&self, profile: &Profile, text: &str) -> Result<build::Output, RpcError> {
+        let paths = self.store.paths();
+        let global = Overrides::load(paths, GLOBAL).map_err(cfg_err)?;
+        let overrides = Overrides::load(paths, &profile.id).map_err(cfg_err)?;
+        let user_rules = self.rules.rules().map_err(db_err)?;
+        build::build(&Inputs {
+            profile: text,
+            profile_name: &profile.name,
+            global: &global,
+            overrides: &overrides,
+            user_rules: &user_rules,
+            settings: &self.settings,
+        })
+        .map_err(cfg_err)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileExportMode {
+    Original,
+    Effective,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,7 +107,7 @@ impl Manager {
         Ok(Self {
             paths,
             binary: std::sync::RwLock::new(binary),
-            inner: Mutex::new(Inner { store, settings, rules, status: ConfigStatus::default(), targets: Vec::new() }),
+            inner: Mutex::new(Inner { store, settings, rules, status: ConfigStatus::default(), targets: Vec::new(), rpc_stamps: HashMap::new() }),
         })
     }
 
@@ -94,19 +127,7 @@ impl Manager {
     async fn apply_locked(&self, inner: &mut Inner, state: &State) -> Result<ApplyReport, RpcError> {
         let profile = inner.store.current().cloned().ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no profile yet: add one first"))?;
         let _operation = state.begin_operation("applying", &profile.name);
-        let text = inner.store.text(&profile.id).map_err(cfg_err)?;
-        let global = Overrides::load(&self.paths, GLOBAL).map_err(cfg_err)?;
-        let overrides = Overrides::load(&self.paths, &profile.id).map_err(cfg_err)?;
-        let user_rules = inner.rules.rules().map_err(db_err)?;
-        let out = build::build(&Inputs {
-            profile: &text,
-            profile_name: &profile.name,
-            global: &global,
-            overrides: &overrides,
-            user_rules: &user_rules,
-            settings: &inner.settings,
-        })
-        .map_err(cfg_err)?;
+        let out = inner.build_profile(&profile)?;
         let yaml = out.yaml().map_err(cfg_err)?;
 
         let runtime = self.runtime()?;
@@ -178,16 +199,61 @@ impl Manager {
         Ok(serde_json::json!({"content":content}))
     }
     pub async fn save_profile(&self, state: &State, id: &str, expected: &str, content: &str) -> Result<Value, RpcError> {
-        let inner = self.inner.lock().await;
-        inner.store.get(id).map_err(cfg_err)?;
+        let mut inner = self.inner.lock().await;
+        let profile = inner.store.get(id).map_err(cfg_err)?.clone();
+        if !profile.is_local() {
+            return Err(RpcError::new(ErrorCode::BadRequest, "subscription profiles cannot be edited directly; edit their overrides instead"));
+        }
         if inner.store.text(id).map_err(cfg_err)? != expected {
             return Err(RpcError::new(ErrorCode::Conflict, "Profile changed on disk; reopen it before saving"));
         }
-        parse_mapping(content, "profile editor").map_err(cfg_err)?;
-        self.runtime()?.validate(content).await.map_err(cfg_err)?;
+        let parsed = parse_mapping(content, "profile editor").map_err(cfg_err)?;
+        if parsed.is_empty() {
+            return Err(RpcError::new(ErrorCode::Config, "the file holds no config"));
+        }
+        let out = inner.build_profile_with_text(&profile, content)?;
+        let yaml = out.yaml().map_err(cfg_err)?;
+        self.runtime()?.validate(&yaml).await.map_err(cfg_err)?;
+
+        let old_profile = profile.clone();
+        let old_current = inner.store.index.current.clone();
         omm_config::paths::write_atomic(&self.paths.profile(id), content.as_bytes()).map_err(cfg_err)?;
+        if let Some(st) = stamp(&self.paths.profile(id)) {
+            inner.rpc_stamps.insert(id.to_owned(), st);
+        }
+        if let Ok(p) = inner.store.get_mut(id) {
+            if let Some(name) = profiles::name_hint(content) {
+                p.name = name;
+            }
+            p.draft = false;
+            p.last_error = None;
+            p.updated = Some(profiles::now());
+        }
+        if inner.store.index.current.is_none() {
+            inner.store.index.current = Some(id.to_owned());
+        }
+        let should_apply = inner.store.index.current.as_deref() == Some(id);
+        if should_apply
+            && let Err(e) = self.apply_locked(&mut inner, state).await
+        {
+            let _ = omm_config::paths::write_atomic(&self.paths.profile(id), expected.as_bytes());
+            if let Some(st) = stamp(&self.paths.profile(id)) {
+                inner.rpc_stamps.insert(id.to_owned(), st);
+            }
+            if let Ok(p) = inner.store.get_mut(id) {
+                *p = old_profile;
+            }
+            inner.store.index.current = old_current;
+            return Err(e);
+        }
+        inner.store.save().map_err(cfg_err)?;
+        state.set_config_status(inner.status.clone());
+        let saved = inner.store.get(id).map_err(cfg_err)?.clone();
         drop(inner);
-        self.file_saved(state, id).await;
+        if should_apply {
+            crate::health::start_core_if_free(state).await;
+        }
+        state.publish(topic::PROFILES, &serde_json::json!({ "id": saved.id, "name": saved.name, "draft": saved.draft, "error": saved.last_error }));
         Ok(serde_json::json!({"ok":true}))
     }
 
@@ -197,6 +263,38 @@ impl Manager {
         let inner = self.inner.lock().await;
         // `root` lets clients open profile and override files in an editor.
         serde_json::json!({ "current": inner.store.index.current, "items": inner.store.index.items, "root": self.paths.root })
+    }
+
+    /// Save the selected profile without applying it or contacting the core.
+    pub async fn export_profile(&self, id: &str, mode: ProfileExportMode, path: &Path) -> Result<Value, RpcError> {
+        let dir = path.parent().filter(|_| path.is_absolute() && path.file_name().is_some())
+            .ok_or_else(|| RpcError::new(ErrorCode::BadRequest, "an absolute file path is required"))?;
+        if !dir.is_dir() {
+            return Err(RpcError::new(ErrorCode::BadRequest, format!("directory does not exist: {}", dir.display())));
+        }
+        if path.is_dir() {
+            return Err(RpcError::new(ErrorCode::BadRequest, format!("path is a directory: {}", path.display())));
+        }
+        let (text, skipped_rules) = {
+            let inner = self.inner.lock().await;
+            let profile = inner.store.get(id).map_err(cfg_err)?;
+            match mode {
+                ProfileExportMode::Original => (inner.store.text(id).map_err(cfg_err)?, 0),
+                ProfileExportMode::Effective => {
+                    if profile.draft {
+                        return Err(RpcError::new(ErrorCode::Config, "save a config into this profile first"));
+                    }
+                    let out = inner.build_profile(profile)?;
+                    (out.yaml().map_err(cfg_err)?, out.orphans.len())
+                }
+            }
+        };
+        let io = |err| cfg_err(omm_config::Error::io(path, err));
+        // Exports can live in shared directories and contain proxy credentials.
+        let mut file = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
+        file.write_all(text.as_bytes()).and_then(|_| file.as_file().sync_all()).map_err(io)?;
+        file.persist(path).map_err(|err| io(err.error))?;
+        Ok(serde_json::json!({ "path": path, "skipped_rules": skipped_rules }))
     }
 
     /// An empty local profile to be filled in an editor; [`watch_files`]
@@ -250,9 +348,11 @@ impl Manager {
                 Ok(_) => crate::health::start_core_if_free(state).await,
                 // Shown on the profile, where the user is looking.
                 Err(e) => {
-                    if let Ok(p) = self.inner.lock().await.store.get_mut(id) {
+                    let mut inner = self.inner.lock().await;
+                    if let Ok(p) = inner.store.get_mut(id) {
                         p.last_error = Some(e.message);
                     }
+                    let _ = inner.store.save();
                 }
             }
         }
@@ -266,8 +366,9 @@ impl Manager {
         }
     }
 
-    /// Size and mtime of every local profile file.
-    async fn local_files(&self) -> Vec<(String, bool, Option<FileStamp>)> {
+    /// Size and mtime of every local profile file, plus whether the current
+    /// stamp was already handled by `save_profile`.
+    async fn local_files(&self) -> Vec<(String, bool, Option<FileStamp>, bool)> {
         let inner = self.inner.lock().await;
         inner
             .store
@@ -275,7 +376,11 @@ impl Manager {
             .items
             .iter()
             .filter(|p| p.is_local())
-            .map(|p| (p.id.clone(), p.draft, stamp(&self.paths.profile(&p.id))))
+            .map(|p| {
+                let st = stamp(&self.paths.profile(&p.id));
+                let from_rpc = st.is_some() && inner.rpc_stamps.get(&p.id) == st.as_ref();
+                (p.id.clone(), p.draft, st, from_rpc)
+            })
             .collect()
     }
 
@@ -376,7 +481,6 @@ impl Manager {
         };
 
         let mut results = Vec::new();
-        let mut current_changed = false;
         for p in targets {
             let Source::Remote { url, user_agent } = &p.source else { continue };
             // A forced update re-downloads even if the server says unchanged.
@@ -386,6 +490,8 @@ impl Manager {
 
             let mut inner = self.inner.lock().await;
             let is_current = inner.store.index.current.as_deref() == Some(p.id.as_str());
+            let old_text = inner.store.text(&p.id).ok();
+            let old_meta = inner.store.get(&p.id).ok().cloned();
             let outcome = match fetched {
                 Ok(Fetched::NotModified) => Ok("unchanged"),
                 Ok(Fetched::New(dl)) => inner.store.write_text(&p.id, &dl.body).map(|_| {
@@ -394,13 +500,11 @@ impl Manager {
                         e.usage = dl.usage.or(e.usage);
                         e.interval_hours = dl.interval_hours.or(e.interval_hours);
                     }
-                    current_changed |= is_current;
                     "updated"
                 }),
                 Err(e) => Err(e),
             };
-            let entry = inner.store.get_mut(&p.id);
-            let result = match (outcome, entry) {
+            let mut result = match (outcome, inner.store.get_mut(&p.id)) {
                 (Ok(outcome), Ok(e)) => {
                     e.updated = Some(profiles::now());
                     e.last_error = None;
@@ -413,26 +517,51 @@ impl Manager {
                 // Removed while we were downloading.
                 (_, Err(_)) => continue,
             };
+            if result.outcome == "updated" && is_current {
+                match self.apply_locked(&mut inner, state).await {
+                    Ok(_) => state.set_config_status(inner.status.clone()),
+                    Err(e) => {
+                        tracing::warn!(profile = %result.name, "apply after update failed, rolling back: {}", e.message);
+                        if let Some(prev) = old_text {
+                            let _ = inner.store.write_text(&p.id, &prev);
+                        }
+                        if let (Some(prev), Ok(entry)) = (old_meta, inner.store.get_mut(&p.id)) {
+                            *entry = prev;
+                            entry.last_error = Some(e.message.clone());
+                        }
+                        inner.status.error = Some(e.message.clone());
+                        state.set_config_status(inner.status.clone());
+                        result.outcome = "failed";
+                        result.error = Some(e.message);
+                    }
+                }
+            }
             if let Err(e) = inner.store.save() {
                 tracing::warn!("saving profiles: {e}");
             }
             tracing::info!(profile = %result.name, outcome = result.outcome, "profile update");
             results.push(result);
         }
-
-        if current_changed && let Err(e) = self.apply(state).await {
-            tracing::warn!("apply after update: {}", e.message);
-        }
         results
     }
 
     pub async fn select(&self, state: &State, id: &str) -> Result<ApplyReport, RpcError> {
-        {
-            let mut inner = self.inner.lock().await;
-            inner.store.select(id).map_err(cfg_err)?;
-            inner.store.save().map_err(cfg_err)?;
+        let mut inner = self.inner.lock().await;
+        let old_current = inner.store.index.current.clone();
+        inner.store.select(id).map_err(cfg_err)?;
+        match self.apply_locked(&mut inner, state).await {
+            Ok(report) => {
+                inner.store.save().map_err(cfg_err)?;
+                state.set_config_status(inner.status.clone());
+                Ok(report)
+            }
+            Err(e) => {
+                inner.store.index.current = old_current;
+                inner.status.error = Some(e.message.clone());
+                state.set_config_status(inner.status.clone());
+                Err(e)
+            }
         }
-        self.apply(state).await
     }
 
     pub async fn remove(&self, state: &State, id: &str) -> Result<Value, RpcError> {
@@ -666,17 +795,42 @@ impl Manager {
         self.inner.lock().await.settings.clone()
     }
 
-    /// Merge a JSON patch into the settings, save and apply.
+    /// Merge a JSON patch into the settings, save and apply (rolling back if
+    /// the resulting config fails validation or reload).
     pub async fn set_settings(&self, state: &State, patch: Value) -> Result<ApplyReport, RpcError> {
-        {
-            let mut inner = self.inner.lock().await;
-            let mut current = serde_json::to_value(&inner.settings).map_err(internal)?;
+        self.update_settings(state, |settings| {
+            let mut current = serde_json::to_value(&*settings).map_err(internal)?;
             json_merge(&mut current, patch);
-            let next: Settings = serde_json::from_value(current).map_err(|e| RpcError::new(ErrorCode::BadRequest, e.to_string()))?;
-            next.save(&self.paths.settings()).map_err(cfg_err)?;
-            inner.settings = next;
+            *settings = serde_json::from_value(current).map_err(|e| RpcError::new(ErrorCode::BadRequest, e.to_string()))?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Atomically read-modify-write `Settings`, apply, and roll back on failure.
+    pub async fn update_settings(&self, state: &State, mutate: impl FnOnce(&mut Settings) -> Result<(), RpcError>) -> Result<ApplyReport, RpcError> {
+        let mut inner = self.inner.lock().await;
+        let old = inner.settings.clone();
+        let mut next = old.clone();
+        mutate(&mut next)?;
+        next.save(&self.paths.settings()).map_err(cfg_err)?;
+        inner.settings = next;
+        if inner.store.current().is_none() {
+            return Ok(ApplyReport { profile: None, groups: Vec::new(), orphans: Vec::new(), reloaded: false });
         }
-        self.apply(state).await
+        match self.apply_locked(&mut inner, state).await {
+            Ok(report) => {
+                state.set_config_status(inner.status.clone());
+                Ok(report)
+            }
+            Err(e) => {
+                inner.settings = old;
+                let _ = inner.settings.save(&self.paths.settings());
+                inner.status.error = Some(e.message.clone());
+                state.set_config_status(inner.status.clone());
+                Err(e)
+            }
+        }
     }
 
     /// Remember a runtime change so the next rebuild keeps it.
@@ -800,13 +954,13 @@ pub async fn watch_files(state: Arc<State>) {
     loop {
         let files = state.config.local_files().await;
         seen.retain(|id, _| files.iter().any(|(f, ..)| f == id));
-        for (id, draft, stamp) in files {
+        for (id, draft, stamp, from_rpc) in files {
             let Some(stamp) = stamp else { continue };
             // A draft saved before its first poll still counts as a save;
             // other files seen for the first time are just remembered.
             let changed = match seen.insert(id.clone(), stamp) {
-                Some(old) => old != stamp,
-                None => draft,
+                Some(old) => old != stamp && !from_rpc,
+                None => draft && !from_rpc,
             };
             if changed {
                 state.config.file_saved(&state, &id).await;
@@ -827,7 +981,7 @@ fn host_of(url: &str) -> String {
     url.split_once("://").map_or(url, |(_, r)| r).split(['/', '?', '#', ':']).next().unwrap_or("profile").to_owned()
 }
 
-fn json_merge(dst: &mut Value, src: Value) {
+pub(crate) fn json_merge(dst: &mut Value, src: Value) {
     match (dst, src) {
         (Value::Object(d), Value::Object(s)) => {
             for (k, v) in s {
@@ -861,6 +1015,7 @@ fn internal(e: impl std::fmt::Display) -> RpcError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn host_names() {
@@ -873,5 +1028,111 @@ mod tests {
         let mut v = serde_json::json!({"tun": {"enable": true, "stack": "gvisor"}, "mixed-port": 7897});
         json_merge(&mut v, serde_json::json!({"tun": {"enable": false}}));
         assert_eq!(v, serde_json::json!({"tun": {"enable": false, "stack": "gvisor"}, "mixed-port": 7897}));
+    }
+
+    #[tokio::test]
+    async fn exports_the_chosen_profile_without_applying_it() {
+        use omm_config::rules::MatchKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("data"));
+        let manager = Manager::open(paths.clone(), None).unwrap();
+        let original = "# Original subscription\nproxy-groups: [{name: chosen, type: select, proxies: [DIRECT]}]\nrules: ['MATCH,chosen']\n";
+        let chosen = {
+            let mut inner = manager.inner.lock().await;
+            let active = inner.store.create_draft("Active").unwrap();
+            inner.store.write_text(&active.id, "rules: ['MATCH,REJECT']\n").unwrap();
+            inner.store.get_mut(&active.id).unwrap().draft = false;
+            inner.store.select(&active.id).unwrap();
+
+            let chosen = inner.store.create_draft("Chosen").unwrap().id;
+            inner.store.write_text(&chosen, original).unwrap();
+            let profile = inner.store.get_mut(&chosen).unwrap();
+            profile.draft = false;
+            profile.source = Source::Remote { url: "https://example.test/subscription".into(), user_agent: None };
+            inner.settings.rule_sets.push(omm_config::rule_sets::catalog("geosite:telegram").unwrap());
+            for (value, target, source) in [
+                ("manual.example", "chosen", "user"),
+                ("auto.example", "chosen", crate::autofix::SOURCE),
+                ("missing.example", "missing-group", "user"),
+            ] {
+                inner.rules.upsert(crate::user_rules::NewRule {
+                    kind: MatchKind::Domain,
+                    value: value.into(),
+                    target: target.into(),
+                    source: source.into(),
+                    note: None,
+                    test: None,
+                    lifetime: Default::default(),
+                }, 1).unwrap();
+            }
+            chosen
+        };
+        let scope = paths.overrides(&chosen);
+        std::fs::create_dir(&scope).unwrap();
+        std::fs::write(paths.overrides(GLOBAL).join("merge.yaml"), "dns: {enable: true}\n").unwrap();
+        std::fs::write(scope.join("merge.yaml"), "dns: {nameserver: [1.1.1.1]}\n").unwrap();
+        std::fs::write(scope.join("rules.yaml"), "prepend: ['DOMAIN,override.example,chosen']\n").unwrap();
+
+        let before = manager.list().await;
+        let dest = dir.path().join("Профиль с пробелом.yaml");
+        manager.export_profile(&chosen, ProfileExportMode::Original, &dest).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), original);
+
+        let report = manager.export_profile(&chosen, ProfileExportMode::Effective, &dest).await.unwrap();
+        assert_eq!(report["skipped_rules"], 1);
+        let text = std::fs::read_to_string(&dest).unwrap();
+        let config = parse_mapping(&text, "exported").unwrap();
+        assert_eq!(config["dns"]["enable"].as_bool(), Some(true));
+        assert_eq!(config["dns"]["nameserver"][0].as_str(), Some("1.1.1.1"));
+        assert_eq!(config["rule-providers"]["geosite-telegram"]["type"].as_str(), Some("http"));
+        let rules: Vec<_> = config["rules"].as_sequence().unwrap().iter().filter_map(omm_config::yaml::Value::as_str).collect();
+        assert_eq!(rules, ["DOMAIN,manual.example,chosen", "DOMAIN,auto.example,chosen", "DOMAIN,override.example,chosen", "MATCH,chosen"]);
+        assert_eq!(std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(manager.list().await, before);
+        assert_eq!(std::fs::read_to_string(paths.profile(&chosen)).unwrap(), original);
+        assert!(!paths.runtime_config().exists());
+
+        // Missing directory or directory path returns BadRequest, not Internal.
+        let missing = dir.path().join("no-such-dir").join("out.yaml");
+        assert_eq!(manager.export_profile(&chosen, ProfileExportMode::Original, &missing).await.unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(manager.export_profile(&chosen, ProfileExportMode::Original, dir.path()).await.unwrap_err().code, ErrorCode::BadRequest);
+    }
+
+    #[tokio::test]
+    async fn set_settings_and_select_roll_back_when_validation_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("fake-mihomo");
+        std::fs::write(&bin, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let paths = Paths::new(dir.path().join("data"));
+        paths.ensure().unwrap();
+        let state = State::new(
+            mihomo_api::Client::new(dir.path().join("core.sock")),
+            Manager::open(paths.clone(), Some(bin)).unwrap(),
+            omm_problems::Collector::open(&dir.path().join("problems.db")).unwrap(),
+            crate::system_proxy::Manager::open(dir.path().join("proxy.json")).unwrap(),
+        );
+        let (a_id, b_id) = {
+            let mut inner = state.config.inner.lock().await;
+            let a = inner.store.create_draft("A").unwrap().id;
+            inner.store.write_text(&a, "rules: ['MATCH,DIRECT']\n").unwrap();
+            inner.store.get_mut(&a).unwrap().draft = false;
+            inner.store.select(&a).unwrap();
+            let b = inner.store.create_draft("B").unwrap().id;
+            inner.store.write_text(&b, "rules: ['MATCH,DIRECT']\n").unwrap();
+            inner.store.get_mut(&b).unwrap().draft = false;
+            inner.store.save().unwrap();
+            (a, b)
+        };
+
+        // set_settings must restore both memory and settings.yaml when mihomo -t rejects.
+        assert!(state.config.set_settings(&state, serde_json::json!({ "mixed-port": 9999 })).await.is_err());
+        assert_eq!(state.config.settings().await.mixed_port, Settings::default().mixed_port);
+        assert_eq!(Settings::load(&paths.settings()).unwrap().mixed_port, Settings::default().mixed_port);
+
+        // select must restore previous active profile when mihomo -t rejects.
+        assert!(state.config.select(&state, &b_id).await.is_err());
+        assert_eq!(state.config.inner.lock().await.store.index.current.as_deref(), Some(a_id.as_str()));
     }
 }

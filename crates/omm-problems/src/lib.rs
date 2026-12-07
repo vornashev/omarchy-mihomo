@@ -158,6 +158,7 @@ impl Collector {
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 2000;
              CREATE TABLE IF NOT EXISTS problems (
                  host TEXT PRIMARY KEY,
                  last_seen INTEGER NOT NULL,
@@ -209,6 +210,14 @@ impl Collector {
                 }
                 let kind = classify(&e.error, &e.route.target);
                 let app = if e.source.inner { Some("mihomo") } else { e.source.process.as_deref() };
+                const MAX_PROBLEMS: usize = 5000;
+                if !self.problems.contains_key(&e.dest.host)
+                    && self.problems.len() >= MAX_PROBLEMS
+                    && let Some(oldest) = self.problems.values().min_by_key(|p| p.last_seen).map(|p| p.host.clone())
+                {
+                    self.problems.remove(&oldest);
+                    self.dirty.remove(&oldest);
+                }
                 let p = self.problems.entry(e.dest.host.clone()).or_insert_with(|| Problem {
                     host: e.dest.host.clone(),
                     is_ip: e.dest.host.parse::<IpAddr>().is_ok(),
@@ -271,14 +280,15 @@ impl Collector {
         let mut n = 0;
         {
             let mut up = tx.prepare_cached("INSERT INTO problems (host, last_seen, data) VALUES (?1, ?2, ?3) ON CONFLICT(host) DO UPDATE SET last_seen = ?2, data = ?3")?;
-            for host in self.dirty.drain() {
-                if let Some(p) = self.problems.get(&host) {
+            for host in &self.dirty {
+                if let Some(p) = self.problems.get(host) {
                     up.execute(params![host, p.last_seen, serde_json::to_string(p).expect("problem serializes")])?;
                     n += 1;
                 }
             }
         }
         tx.commit()?;
+        self.dirty.clear();
         Ok(n)
     }
 
@@ -376,7 +386,11 @@ impl Collector {
     }
 
     pub fn hide(&mut self, kind: IgnoreKind, value: &str, now: i64) -> Result<Ignore> {
-        let value = value.trim().to_owned();
+        let trimmed = value.trim();
+        let value = match kind {
+            IgnoreKind::Host | IgnoreKind::Suffix => trimmed.to_ascii_lowercase(),
+            IgnoreKind::App => trimmed.to_owned(),
+        };
         if let Some(i) = self.ignores.iter().find(|i| i.kind == kind && i.value == value) {
             return Ok(i.clone());
         }
@@ -548,6 +562,15 @@ mod tests {
         assert_eq!(c.purge(now).unwrap(), 1, "the older one expires");
         assert!(c.get("142.252.58.41").is_none());
         assert_eq!(c.clear(None).unwrap(), 1);
+    }
+
+    #[test]
+    fn hide_lowercases_host_and_suffix() {
+        let mut c = Collector::in_memory().unwrap();
+        feed(&mut c, RESET, 1);
+        c.hide(IgnoreKind::Host, "API.X.COM", 2).unwrap();
+        assert_eq!(c.counts().hidden, 1);
+        assert_eq!(c.counts().visible, 0);
     }
 
     fn sample() -> Problem {

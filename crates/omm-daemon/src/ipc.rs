@@ -8,12 +8,16 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use omm_proto::{ErrorCode, Request, Response, RpcError, topic};
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Semaphore, broadcast, mpsc};
 
 use crate::methods;
 use crate::state::{State, Subscription};
+
+const MAX_CLIENTS: usize = 64;
+const MAX_INFLIGHT: usize = 32;
+const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 
 /// Bind the socket in a private directory, refusing to steal it from a live
 /// daemon but cleaning up after a dead one.
@@ -40,14 +44,46 @@ pub fn bind(path: &Path) -> Result<UnixListener> {
 }
 
 pub async fn serve(listener: UnixListener, state: Arc<State>) {
+    let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                tokio::spawn(client(stream, state.clone()));
+                let Ok(permit) = Arc::clone(&clients).try_acquire_owned() else {
+                    tracing::warn!("rejecting IPC client: too many concurrent connections");
+                    continue;
+                };
+                let state = state.clone();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    client(stream, state).await;
+                });
             }
             Err(e) => tracing::warn!("accept: {e}"),
         }
     }
+}
+
+/// Read one newline-delimited frame without exceeding `MAX_LINE_BYTES`.
+async fn read_line_bounded(reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mut Vec<u8>) -> std::io::Result<Option<bool>> {
+    buf.clear();
+    let mut limited = reader.take((MAX_LINE_BYTES + 1) as u64);
+    let n = limited.read_until(b'\n', buf).await?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > MAX_LINE_BYTES && !buf.ends_with(b"\n") {
+        // Drain until newline or EOF so the connection can respond cleanly.
+        let mut discard = Vec::new();
+        loop {
+            discard.clear();
+            let got = reader.read_until(b'\n', &mut discard).await?;
+            if got == 0 || discard.ends_with(b"\n") {
+                break;
+            }
+        }
+        return Ok(Some(true));
+    }
+    Ok(Some(false))
 }
 
 async fn client(stream: UnixStream, state: Arc<State>) {
@@ -65,11 +101,24 @@ async fn client(stream: UnixStream, state: Arc<State>) {
 
     let mut attached = false;
     let mut requests = tokio::task::JoinSet::new();
-    let mut lines = BufReader::new(read).lines();
+    let mut reader = BufReader::new(read);
+    let mut buf = Vec::new();
     let mut events: Option<tokio::task::JoinHandle<()>> = None;
-    while let Ok(Some(line)) = lines.next_line().await {
+    while let Ok(Some(too_large)) = read_line_bounded(&mut reader, &mut buf).await {
         while requests.try_join_next().is_some() {}
-        let line = line.trim();
+        if too_large {
+            let resp = Response::err(0, RpcError::new(ErrorCode::BadRequest, "request exceeds maximum frame size"));
+            let _ = tx.send(encode(&resp)).await;
+            continue;
+        }
+        let line = match std::str::from_utf8(&buf) {
+            Ok(s) => s.trim(),
+            Err(e) => {
+                let resp = Response::err(0, RpcError::new(ErrorCode::BadRequest, format!("invalid UTF-8: {e}")));
+                let _ = tx.send(encode(&resp)).await;
+                continue;
+            }
+        };
         if line.is_empty() {
             continue;
         }
@@ -104,27 +153,29 @@ async fn client(stream: UnixStream, state: Arc<State>) {
                         old.abort();
                     }
                     let sub = state.subscribe(topics.clone());
-                    // Capture the tail before yielding, then enqueue it before live
-                    // events. The current-thread runtime keeps this handoff atomic.
+                    // Capture all initial snapshots before spawning the live
+                    // forwarder so live events cannot overtake initial state.
+                    let mut initial = Vec::new();
                     if topics.contains(&topic::LOGS) {
-                        let snapshot = serde_json::json!({
+                        initial.push(encode(&serde_json::json!({
                             "event": topic::LOGS,
                             "data": { "lines": state.logs.lock().unwrap().snapshot() }
-                        });
-                        let _ = tx.send(encode(&snapshot)).await;
+                        })));
                     }
-                    events = Some(tokio::spawn(forward(sub, tx.clone())));
-                    // Send the current status right away so clients need no extra round trip.
                     if topics.contains(&topic::STATUS) {
                         let status = omm_proto::Event { event: topic::STATUS.into(), data: serde_json::to_value(state.status()).unwrap_or_default() };
-                        let _ = tx.send(encode(&status)).await;
+                        initial.push(encode(&status));
                     }
                     if topics.contains(&topic::PROBLEMS) {
                         let counts = state.problems.lock().unwrap().counts();
                         let update = crate::problems::Update { counts, recorded: 0 };
                         let ev = omm_proto::Event { event: topic::PROBLEMS.into(), data: serde_json::to_value(update).unwrap_or_default() };
-                        let _ = tx.send(encode(&ev)).await;
+                        initial.push(encode(&ev));
                     }
+                    for frame in initial {
+                        let _ = tx.send(frame).await;
+                    }
+                    events = Some(tokio::spawn(forward(sub, tx.clone())));
                     Response::ok(req.id, serde_json::json!({ "topics": topics }))
                 }
                 Err(e) => Response::err(req.id, e),
@@ -133,6 +184,11 @@ async fn client(stream: UnixStream, state: Arc<State>) {
             continue;
         }
 
+        if requests.len() >= MAX_INFLIGHT {
+            let resp = Response::err(req.id, RpcError::new(ErrorCode::Conflict, "too many concurrent requests"));
+            let _ = tx.send(encode(&resp)).await;
+            continue;
+        }
         // Requests run concurrently: a 5 s delay test must not block the UI.
         let (state, tx) = (state.clone(), tx.clone());
         requests.spawn(async move {
@@ -262,6 +318,29 @@ mod tests {
         write2.write_all(b"{\"id\":3,\"method\":\"session.open\"}\n").await.unwrap();
         assert_eq!(next(&mut frames2).await["result"]["ok"], true);
         task2.abort();
+    }
+
+    #[tokio::test]
+    async fn oversized_frame_returns_bad_request_without_closing() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = omm_config::paths::Paths::new(dir.path());
+        let state = Arc::new(State::new(
+            mihomo_api::Client::new(dir.path().join("core.sock")),
+            crate::config::Manager::open(paths, None).unwrap(),
+            omm_problems::Collector::open(&dir.path().join("state.db")).unwrap(),
+            crate::system_proxy::Manager::open(dir.path().join("proxy.json")).unwrap(),
+        ));
+        let (peer, server) = UnixStream::pair().unwrap();
+        let task = tokio::spawn(client(server, state));
+        let (read, mut write) = peer.into_split();
+        let mut frames = BufReader::new(read).lines();
+        let mut huge = vec![b'x'; MAX_LINE_BYTES + 128];
+        huge.push(b'\n');
+        write.write_all(&huge).await.unwrap();
+        assert_eq!(next(&mut frames).await["error"]["code"], "bad_request");
+        write.write_all(b"{\"id\":7,\"method\":\"ping\"}\n").await.unwrap();
+        assert_eq!(next(&mut frames).await["result"]["pong"], true);
+        task.abort();
     }
 
     async fn next(frames: &mut tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>) -> Value {

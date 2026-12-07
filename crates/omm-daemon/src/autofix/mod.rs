@@ -675,4 +675,45 @@ mod tests {
         );
         assert!(!s.ignores("notbank.ru", None) && !s.ignores("11.0.0.1", None));
     }
+
+    #[test]
+    fn protection_checks_every_observed_app() {
+        let fix = Fix {
+            host: "api.example.com".into(),
+            port: Some(443),
+            apps: vec!["aaa".into(), "firefox".into()],
+            kind: ErrorKind::Timeout,
+            failures: 3,
+            was: "DIRECT".into(),
+            was_rule: "Match".into(),
+            state: FixState::Checking,
+            results: Vec::new(),
+            checked_at: None,
+            target: None,
+            rule_id: None,
+            rule: None,
+            protect: None,
+            applied_at: None,
+            ends_at: None,
+            trial_ok: 0,
+            trial_failed: 0,
+            trial_last_fail: 0,
+            tried: Vec::new(),
+            until: None,
+            error: None,
+            updated: 0,
+        };
+        let rule = crate::user_rules::Stored {
+            rule: UserRule { id: 1, kind: MatchKind::ProcessName, value: "firefox".into(), target: "AI".into(), enabled: true },
+            note: None,
+            source: "user".into(),
+            created: 0,
+            updated: 0,
+            test: None,
+            expires: None,
+            boot: None,
+        };
+        let p = protection(&fix, &Automation::default(), &[rule]).expect("second app rule must protect");
+        assert_eq!(p.reason, "rule");
+    }
 }

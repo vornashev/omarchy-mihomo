@@ -303,7 +303,7 @@ impl Store {
         if self.pending.is_empty() {
             return Ok(());
         }
-        let rows = fold_small(std::mem::take(&mut self.pending));
+        let rows = fold_small(self.pending.clone());
         let tx = self.db.transaction()?;
         {
             let mut ins = tx.prepare_cached(&format!("INSERT INTO samples (res, bucket, {COLUMNS}, up, down, conns) VALUES (60, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"))?;
@@ -311,7 +311,9 @@ impl Store {
                 ins.execute(params![self.bucket, k.app, k.host, k.domain, k.ip, k.asn, k.org, k.country, k.outbound, k.grp, k.rule, k.network, a.up as i64, a.down as i64, a.conns as i64])?;
             }
         }
-        tx.commit()
+        tx.commit()?;
+        self.pending.clear();
+        Ok(())
     }
 
     /// Roll finished hours into hourly rows and drop what is too old.
@@ -344,7 +346,7 @@ impl Store {
 
     pub fn clear(&mut self) -> rusqlite::Result<()> {
         self.pending.clear();
-        self.db.execute_batch("DELETE FROM samples; DELETE FROM meta WHERE key = 'rolled';")?;
+        self.db.execute_batch("DELETE FROM samples; DELETE FROM meta WHERE key = 'rolled'; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
         Ok(())
     }
 
@@ -362,14 +364,22 @@ impl Store {
     }
 
     pub fn query(&mut self, q: &Query, now: i64) -> rusqlite::Result<QueryView> {
+        const MAX_BUCKETS: i64 = 2000;
         let col = column(&q.by).unwrap_or("app");
-        let to = q.to.unwrap_or(now).min(now + MINUTE);
-        let from = q.from.min(to - MINUTE);
+        let to = q.to.unwrap_or(now).min(now + MINUTE).max(MINUTE);
+        let min_from = to.saturating_sub(KEEP_HOURS + DAY);
+        let from = q.from.clamp(min_from, to.saturating_sub(MINUTE));
         let minutes = from >= now - MINUTE_RANGE;
         let res = if minutes { MINUTE } else { HOUR };
-        let step = q.step.filter(|s| *s >= res && *s % res == 0).unwrap_or_else(|| pick_step(to - from, res));
+        let span = (to - from).max(res);
+        let min_step = ((span + MAX_BUCKETS - 1) / MAX_BUCKETS + res - 1) / res * res;
+        let step = q
+            .step
+            .filter(|s| *s >= res && *s % res == 0)
+            .unwrap_or_else(|| pick_step(span, res))
+            .max(min_step.max(res));
         let start = from - from.rem_euclid(step);
-        let count = ((to - start + step - 1) / step).max(1) as usize;
+        let count = ((to - start + step - 1) / step).clamp(1, MAX_BUCKETS + 2) as usize;
         self.refresh_live()?;
 
         let (where_sql, args) = self.condition(q, minutes, start, to);
@@ -407,8 +417,8 @@ impl Store {
         for k in &mut keys {
             k.share = (k.up + k.down) as f64 / sum;
         }
-        let limit = q.limit.unwrap_or(6);
-        let rows_limit = q.rows.unwrap_or(50);
+        let limit = q.limit.unwrap_or(6).min(50);
+        let rows_limit = q.rows.unwrap_or(50).min(500);
         keys.truncate(rows_limit.max(limit));
 
         // Per bucket, per key.
@@ -665,14 +675,7 @@ fn spark(up: &[u64], down: &[u64], n: usize) -> Vec<u64> {
 
 /// `www.bbc.co.uk` → `bbc.co.uk`, `r3---sn.googlevideo.com` → `googlevideo.com`.
 pub fn registrable(host: &str) -> String {
-    const SECOND: &[&str] = &["co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "msk", "spb"];
-    let labels: Vec<&str> = host.split('.').filter(|l| !l.is_empty()).collect();
-    if labels.len() <= 2 {
-        return labels.join(".");
-    }
-    let n = labels.len();
-    let take = if labels[n - 1].len() == 2 && SECOND.contains(&labels[n - 2]) { 3 } else { 2 };
-    labels[n - take..].join(".")
+    omm_config::rules::registrable(host)
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -794,6 +797,12 @@ pub async fn collect(state: Arc<State>) {
             let _ = status.changed().await;
             continue;
         }
+        let enabled = state.traffic.lock().unwrap().enabled;
+        if !enabled {
+            state.traffic.lock().unwrap().prime_reset();
+            tokio::time::sleep(POLL).await;
+            continue;
+        }
         let now = crate::problems::now_ms();
         match state.core.connections().await {
             Ok(c) => state.traffic.lock().unwrap().ingest(&c.connections, now),
@@ -812,8 +821,9 @@ pub async fn collect(state: Arc<State>) {
                 Err(e) => tracing::warn!("traffic check: {e}"),
             }
         }
-        let wants_country = { let t = state.traffic.lock().unwrap(); t.enabled && (!t.has_country() || t.own_country_stale()) };
-        if wants_country && now - last_download > 24 * HOUR {
+        let (has_country, stale) = { let t = state.traffic.lock().unwrap(); (t.has_country(), t.own_country_stale()) };
+        let retry_every = if has_country { 24 * HOUR } else { 15 * MINUTE };
+        if (!has_country || stale) && !state.network_quiet() && now - last_download > retry_every {
             last_download = now;
             tokio::spawn(download_country(state.clone()));
         }
@@ -1071,6 +1081,15 @@ mod tests {
         assert_eq!(pick_step(24 * HOUR, MINUTE), 15 * MINUTE);
         assert_eq!(pick_step(7 * 24 * HOUR, HOUR), 2 * HOUR);
         assert_eq!(pick_step(30 * 24 * HOUR, HOUR), 6 * HOUR);
+    }
+
+    #[test]
+    fn query_clamps_huge_ranges_and_limits() {
+        let mut s = Store::in_memory();
+        let now = 1_796_200_000_000i64;
+        let q = Query { from: 0, to: Some(now), step: Some(HOUR), by: "app".into(), limit: Some(10_000), rows: Some(10_000), ..Default::default() };
+        let view = s.query(&q, now).unwrap();
+        assert!(view.all.down.len() <= 2002, "buckets must stay bounded, got {}", view.all.down.len());
     }
 
     /// Polls the running core read-only for a minute and a half and prints

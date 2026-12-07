@@ -103,7 +103,7 @@ Item {
         model: [
           { label: MihomoI18n.t("statDown"), value: root.svc.formatRate(root.svc.traffic.down), sub: root.hour ? MihomoI18n.t("statHour").arg(root.svc.formatBytes(root.hour.total.down)) : "", page: "traffic", spark: "down" },
           { label: MihomoI18n.t("statUp"), value: root.svc.formatRate(root.svc.traffic.up), sub: root.hour ? MihomoI18n.t("statHour").arg(root.svc.formatBytes(root.hour.total.up)) : "", page: "traffic", spark: "up" },
-          { label: MihomoI18n.t("statConns"), value: String(root.page.connCount), sub: root.hour ? MihomoI18n.t("statHour").arg(root.hour.total.conns.toLocaleString(Qt.locale("ru_RU"), "f", 0)) : "", page: "connections" },
+          { label: MihomoI18n.t("statConns"), value: String(root.page.connCount), sub: root.hour ? MihomoI18n.t("statHour").arg(root.hour.total.conns.toLocaleString(Qt.locale(MihomoI18n.language === "ru" ? "ru_RU" : "en_US"), "f", 0)) : "", page: "connections" },
           { label: MihomoI18n.t("statNew"), value: String(root.svc.newProblems), sub: MihomoI18n.t("statNewSub").arg(root.svc.problemCounts.visible), page: "problems", color: root.svc.newProblems > 0 ? root.svc.red : Commons.Color.popups.text },
           { label: root.group ? MihomoI18n.t("statDelay").arg(root.group.name) : MihomoI18n.t("statDelayNone"), value: root.delayText(root.delay), sub: root.group ? root.group.now : "", page: "proxies", color: root.delayColor(root.delay) },
           { label: MihomoI18n.t("statRules"), value: root.page.rules ? String(root.page.rules.count) : "—", sub: root.page.rules && root.page.rules.hits > 0 ? MihomoI18n.t("hits").arg(root.page.rules.hits) : "", page: "rules" }
@@ -167,7 +167,7 @@ Item {
             spacing: Style.space(2)
             Txt { text: "TUN" }
             Txt {
-              text: MihomoI18n.t("tunHint") + (root.svc.status.core && root.svc.status.core.tun_stack ? " · " + root.svc.status.core.tun_stack : "")
+              text: MihomoI18n.t("tunHint") + (root.svc.status && root.svc.status.core && root.svc.status.core.tun_stack ? " · " + root.svc.status.core.tun_stack : "")
               color: Commons.Color.muted; font.pixelSize: Style.font.bodySmall
             }
           }

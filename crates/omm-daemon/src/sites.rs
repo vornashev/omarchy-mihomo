@@ -151,6 +151,14 @@ impl Sites {
         self.list.append(&mut rest);
     }
 
+    /// Restore a previous site list (used when a failed backup import rolls back).
+    pub fn restore(&mut self, sites: Vec<Site>) {
+        self.list = sites;
+        if let Err(e) = self.save() {
+            tracing::warn!("restoring sites: {}", e.message);
+        }
+    }
+
     /// Add the sites whose URL is not in the list yet; returns how many.
     pub fn merge(&mut self, sites: Vec<Site>) -> usize {
         let mut added = 0;
@@ -340,13 +348,19 @@ pub fn image_ext(b: &[u8]) -> Option<&'static str> {
 }
 
 async fn download(client: &reqwest::Client, url: &str) -> Option<(Vec<u8>, &'static str)> {
-    let r = client.get(url).header(reqwest::header::USER_AGENT, USER_AGENT).send().await.ok()?.error_for_status().ok()?;
-    let b = r.bytes().await.ok()?;
-    if b.len() > MAX_ICON {
+    let mut r = client.get(url).header(reqwest::header::USER_AGENT, USER_AGENT).send().await.ok()?.error_for_status().ok()?;
+    if r.content_length().is_some_and(|n| n > MAX_ICON as u64) {
         return None;
     }
-    let ext = image_ext(&b)?;
-    Some((b.to_vec(), ext))
+    let mut buf = Vec::new();
+    while let Some(chunk) = r.chunk().await.ok()? {
+        if buf.len().saturating_add(chunk.len()) > MAX_ICON {
+            return None;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let ext = image_ext(&buf)?;
+    Some((buf, ext))
 }
 
 async fn fetch_icon(state: &State, src: &IconSource, dir: &Path) -> Option<String> {
@@ -452,7 +466,7 @@ pub async fn rpc(state: &Arc<State>, method: &str, params: Value) -> Result<Valu
             }
             return Ok(json!({ "file": file }));
         }
-        _ => return Err(RpcError::new(ErrorCode::BadRequest, format!("unknown method {method}"))),
+        _ => return Err(RpcError::new(ErrorCode::UnknownMethod, format!("unknown method {method}"))),
     }
     Ok(state.sites.lock().unwrap().snapshot())
 }

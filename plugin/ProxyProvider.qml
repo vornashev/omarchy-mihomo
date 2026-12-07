@@ -102,7 +102,7 @@ Item {
             name: root.entry.name
           }, function (r, e) {
             root.testing = false;
-            root.result = e ? e.message : r.delay + " " + MihomoI18n.t("ms");
+            root.result = e ? e.message : (r.delay > 0 ? r.delay + " " + MihomoI18n.t("ms") : MihomoI18n.t("proxyNoResponse"));
           });
         }
       }

@@ -155,6 +155,7 @@ Column {
       id: geoInterval
       width: Style.space(100)
       onAccepted: { var n = parseInt(text); if (n > 0) root.save({ "geo-update-interval": n }); input.focus = false; root.panel.forceKeys() }
+      onEscaped: { input.focus = false; root.panel.forceKeys() }
     }
     Txt { text: MihomoI18n.t("enterToSave"); faint: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
   }

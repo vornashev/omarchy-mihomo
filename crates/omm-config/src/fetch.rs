@@ -73,7 +73,19 @@ async fn get(req: &Request<'_>, proxy: Option<&str>) -> Result<Fetched, String> 
         return Err(format!("HTTP {}", resp.status()));
     }
     let headers = resp.headers().clone();
-    let body = resp.text().await.map_err(|e| without_url(&e))?;
+    const MAX_PROFILE_BYTES: usize = 16 * 1024 * 1024;
+    if resp.content_length().is_some_and(|n| n > MAX_PROFILE_BYTES as u64) {
+        return Err("subscription response exceeds 16 MiB limit".into());
+    }
+    let mut resp = resp;
+    let mut raw = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| without_url(&e))? {
+        if raw.len().saturating_add(chunk.len()) > MAX_PROFILE_BYTES {
+            return Err("subscription response exceeds 16 MiB limit".into());
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    let body = String::from_utf8(raw).map_err(|_| "subscription body is not valid UTF-8".to_owned())?;
     check_body(&body)?;
     Ok(Fetched::New(Download {
         body,
@@ -124,7 +136,7 @@ pub fn parse_userinfo(v: &str) -> Option<Usage> {
     for part in v.split(';') {
         let Some((k, val)) = part.split_once('=') else { continue };
         // Some providers send floats or empty values.
-        let n = val.trim().parse::<f64>().ok().filter(|n| *n >= 0.0).map(|n| n as u64);
+        let n = val.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u64);
         match (k.trim().to_ascii_lowercase().as_str(), n) {
             ("upload", Some(n)) => u.upload = n,
             ("download", Some(n)) => u.download = n,

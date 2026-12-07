@@ -160,6 +160,20 @@ async fn install_core(state: &State) -> Result<(), RpcError> {
     Ok(())
 }
 
+struct InstallGuard<'a> {
+    state: &'a State,
+    done: bool,
+}
+
+impl Drop for InstallGuard<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            *self.state.core_install.lock().unwrap() = Install::Idle;
+            self.state.request_refresh();
+        }
+    }
+}
+
 /// Download `version` (`None` = pinned) over our core binary and return
 /// the version line it prints. GitHub may be blocked, so a failed direct
 /// download is retried through whichever proxy listens on the mixed port.
@@ -171,13 +185,15 @@ pub async fn download_core(state: &State, version: Option<&str>, label: &str) ->
         }
         *s = Install::Running;
     }
+    let mut guard = InstallGuard { state, done: false };
     state.request_refresh();
     let port = state.config.settings().await.mixed_port;
     let operation = state.begin_operation("downloading", label);
-    let proxy = format!("http://127.0.0.1:{port}");
+    let proxy = (port > 0).then(|| format!("http://127.0.0.1:{port}"));
     let dest = core_bin::default_path();
     let mut result = Err(String::new());
-    for via in [None, Some(proxy.as_str())] {
+    let attempts = [None, proxy.as_deref()];
+    for via in attempts.into_iter().enumerate().filter_map(|(i, v)| (i == 0 || v.is_some()).then_some(v)) {
         result = async {
             let rel = core_bin::resolve(version, via).await.map_err(|e| e.to_string())?;
             core_bin::install_with_progress(&rel, &dest, via, |n, total| operation.progress(n, total)).await.map_err(|e| e.to_string())
@@ -195,6 +211,7 @@ pub async fn download_core(state: &State, version: Option<&str>, label: &str) ->
             Install::Failed(e.clone())
         }
     };
+    guard.done = true;
     state.request_refresh();
     result
 }

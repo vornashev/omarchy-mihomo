@@ -683,7 +683,8 @@ Item {
       readonly property double routeTotal: routeSource ? routeSource.total.up + routeSource.total.down : 0
       readonly property double proxied: {
         var d = 0
-        for (var i = 0; i < routeRows.length; i++) if (routeRows[i].key === "DIRECT") d += routeRows[i].up + routeRows[i].down
+        var all = routeSource && routeSource.rows ? routeSource.rows : []
+        for (var i = 0; i < all.length; i++) if (all[i].key === "DIRECT") d += all[i].up + all[i].down
         return routeTotal ? 1 - d / routeTotal : 0
       }
 
@@ -722,8 +723,10 @@ Item {
                   var c = root.routeColor(i, rows[i].key)
                   ctx.strokeStyle = lit !== "" && lit !== rows[i].key ? Qt.rgba(c.r, c.g, c.b, 0.25) : c
                   ctx.lineWidth = lit === rows[i].key ? w + Style.space(3) : w
-                  ctx.beginPath(); ctx.arc(cx, cy, r - w / 2 - (lit === rows[i].key ? 0 : 1), a, a + part * Math.PI * 2 - 0.03); ctx.stroke()
-                  a += part * Math.PI * 2
+                  var sweep = part * Math.PI * 2
+                  var gap = sweep > 0.06 ? 0.03 : 0
+                  ctx.beginPath(); ctx.arc(cx, cy, r - w / 2 - (lit === rows[i].key ? 0 : 1), a, a + Math.max(0.01, sweep - gap)); ctx.stroke()
+                  a += sweep
                 }
               }
             }

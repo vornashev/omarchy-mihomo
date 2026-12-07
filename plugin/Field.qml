@@ -25,9 +25,15 @@ Rectangle {
     anchors.verticalCenter: parent.verticalCenter
     text: root.icon; faint: true; font.pixelSize: Style.font.icon
   }
+  MouseArea {
+    anchors.fill: parent
+    cursorShape: Qt.IBeamCursor
+    onPressed: function(mouse) { input.forceActiveFocus(); mouse.accepted = false }
+  }
   TextInput {
     id: input
     activeFocusOnTab: true
+    selectByMouse: true
     anchors.left: ic.visible ? ic.right : parent.left
     anchors.leftMargin: Style.space(ic.visible ? 7 : 9)
     anchors.right: parent.right; anchors.rightMargin: Style.space(9)
@@ -45,5 +51,4 @@ Rectangle {
     anchors.fill: input
     text: root.placeholder; faint: true
   }
-  MouseArea { anchors.fill: parent; cursorShape: Qt.IBeamCursor; onClicked: input.forceActiveFocus(); propagateComposedEvents: true }
 }

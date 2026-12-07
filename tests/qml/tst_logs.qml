@@ -24,14 +24,16 @@ Rectangle {
       service.logLines = [
         {type: "info", payload: "[TCP] github.com", timestamp: 1000},
         {type: "warning", payload: "[UDP] timeout", timestamp: 2000},
-        {type: "error", payload: "[DNS] failed", timestamp: 3000}
+        {type: "error", payload: "[DNS] failed", timestamp: 3000},
+        {type: "fatal", payload: "[CORE] panic", timestamp: 4000}
       ]
     }
     function test_levels_and_case_insensitive_search() {
-      compare(page.shown.length, 3)
-      page.level = "warning"; compare(page.shown.length, 2)
-      page.level = "error"; compare(page.shown.length, 1)
+      compare(page.shown.length, 4)
+      page.level = "warning"; compare(page.shown.length, 3)
+      page.level = "error"; compare(page.shown.length, 2)
       page.search = "dns"; compare(page.shown.length, 1)
+      page.search = "panic"; compare(page.shown.length, 1)
       page.search = "github"; compare(page.shown.length, 0)
       verify(page.emptyText.indexOf("фильтр") !== -1)
     }
