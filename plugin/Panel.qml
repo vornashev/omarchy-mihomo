@@ -363,8 +363,18 @@ Panel {
       // 1…9, then 0 for the tenth page.
       var n = t === "0" ? 10 : parseInt(t)
       if (n >= 1 && n <= root.pages.length) { root.showPage(root.pages[n - 1].key); return }
-      if (t === "/" && root.large) { titleBar.focusSearch(); return }
+      if (t === "/") {
+        var hasLocal = ["problems", "rules", "proxies", "connections", "logs", "profiles"].indexOf(root.view) >= 0
+        if (hasLocal && pageLoader.item && pageLoader.item.textKey) { pageLoader.item.textKey("/"); return }
+        if (root.large) { titleBar.focusSearch(); return }
+      }
       if (pageLoader.item && pageLoader.item.textKey) pageLoader.item.textKey(t)
+    }
+
+    Shortcut {
+      sequence: "Ctrl+K"
+      enabled: root.opened && root.large
+      onActivated: titleBar.focusSearch()
     }
 
     WindowTitleBar {

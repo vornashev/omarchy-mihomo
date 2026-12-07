@@ -23,6 +23,7 @@ Item {
   property string viewMode: panel ? panel.problemsView : "table"
   property var collapsedGroups: ({})
   property string selectedKey: ""
+  property bool confirmClear: false
   readonly property var rows: ProblemModels.rows(items, viewMode === "groups", collapsedGroups)
   readonly property bool typing: searchField.input.activeFocus
 
@@ -114,6 +115,21 @@ Item {
   function markSeen() {
     svc.request("problems.mark_seen", null, function() { reload() })
   }
+  function clearAll() {
+    if (!confirmClear) {
+      confirmClear = true
+      clearConfirmTimer.restart()
+      return
+    }
+    confirmClear = false
+    clearConfirmTimer.stop()
+    svc.request("problems.clear", {}, function(r, err) {
+      if (err) panel.notify(err.message)
+      else panel.notify(MihomoI18n.t("problemsCleared").arg(r && r.removed !== undefined ? r.removed : 0))
+      reload()
+    })
+  }
+  Timer { id: clearConfirmTimer; interval: 4000; onTriggered: root.confirmClear = false }
 
   onTabChanged: { cursor = 0; selectedKey = ""; reload() }
   onKindChanged: reload()
@@ -136,7 +152,7 @@ Item {
       width: parent.width
       spacing: Style.space(10)
       Column {
-        width: parent.width - searchField.width - seenBtn.width - Style.space(20)
+        width: parent.width - searchField.width - seenBtn.width - clearBtn.width - Style.space(30)
         spacing: Style.space(3)
         Txt { text: MihomoI18n.t("problemsTitle"); bold: true; font.pixelSize: Style.font.heading }
         Txt {
@@ -146,7 +162,7 @@ Item {
       }
       Field {
         id: searchField
-        width: Style.space(190)
+        width: Style.space(180)
         anchors.verticalCenter: parent.verticalCenter
         icon: Icons.search
         placeholder: MihomoI18n.t("searchHint")
@@ -156,6 +172,17 @@ Item {
         Timer { id: searchTimer; interval: 250; onTriggered: root.reload() }
       }
       Btn { id: seenBtn; anchors.verticalCenter: parent.verticalCenter; icon: Icons.seen; text: MihomoI18n.t("markSeen"); enabled: root.counts["new"] > 0; onClicked: root.markSeen() }
+      Btn {
+        id: clearBtn
+        objectName: "clearProblemsBtn"
+        anchors.verticalCenter: parent.verticalCenter
+        ghost: !root.confirmClear
+        icon: Icons.remove
+        text: root.confirmClear ? MihomoI18n.t("confirmAction") : MihomoI18n.t("clear")
+        tooltip: MihomoI18n.t("problemsClearHint")
+        enabled: (root.counts.visible + root.counts.hidden) > 0
+        onClicked: root.clearAll()
+      }
     }
 
     Row {

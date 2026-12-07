@@ -139,6 +139,16 @@ impl Client {
         self.get(&format!("/dns/query?name={}&type={}", seg(name), seg(qtype))).await
     }
 
+    /// Clear mihomo's Fake-IP address mapping pool (`POST /cache/fakeip/flush`).
+    pub async fn flush_fakeip(&self) -> Result<()> {
+        self.exec(Method::POST, "/cache/fakeip/flush", None).await
+    }
+
+    /// Clear mihomo's DNS response cache (`POST /cache/dns/flush`).
+    pub async fn flush_dns(&self) -> Result<()> {
+        self.exec(Method::POST, "/cache/dns/flush", None).await
+    }
+
     pub async fn proxies(&self) -> Result<Proxies> {
         self.get("/proxies").await
     }
@@ -175,6 +185,21 @@ impl Client {
     /// Download a rule provider again now.
     pub async fn update_rule_provider(&self, name: &str) -> Result<()> {
         self.call(Method::PUT, &format!("/providers/rules/{}", seg(name)), None, Duration::from_secs(60)).await.map(drop)
+    }
+
+    /// List loaded proxy providers (`GET /providers/proxies`).
+    pub async fn proxy_providers(&self) -> Result<ProxyProviders> {
+        self.get("/providers/proxies").await
+    }
+
+    /// Download a proxy provider again now (`PUT /providers/proxies/{name}`).
+    pub async fn update_proxy_provider(&self, name: &str) -> Result<()> {
+        self.call(Method::PUT, &format!("/providers/proxies/{}", seg(name)), None, Duration::from_secs(60)).await.map(drop)
+    }
+
+    /// Trigger a healthcheck for all nodes of a proxy provider.
+    pub async fn healthcheck_proxy_provider(&self, name: &str) -> Result<()> {
+        self.call(Method::GET, &format!("/providers/proxies/{}/healthcheck", seg(name)), None, Duration::from_secs(60)).await.map(drop)
     }
 
     pub async fn connections(&self) -> Result<Connections> {

@@ -167,7 +167,13 @@ pub fn doctor(daemon: Option<Value>) -> Result<bool> {
     r.section("Daemon and core");
     match &daemon {
         Some(s) => {
-            r.line(Level::Ok, format!("daemon {} answers", s["daemon_version"].as_str().unwrap_or("?")), None);
+            let dv = s["daemon_version"].as_str().unwrap_or("?");
+            let cv = env!("CARGO_PKG_VERSION");
+            if dv != "?" && dv != cv {
+                r.line(Level::Warn, format!("daemon {dv} differs from omm {cv}"), Some("systemctl --user restart omarchy-mihomod  (or rerun installer)"));
+            } else {
+                r.line(Level::Ok, format!("daemon {dv} answers"), None);
+            }
             let core = &s["core"];
             if core["running"] == true {
                 let socket = core["socket"].as_str().unwrap_or("");
@@ -227,7 +233,18 @@ pub fn doctor(daemon: Option<Value>) -> Result<bool> {
     r.section("Shell plugin");
     let plugin = home().join(".config/omarchy/plugins").join(PLUGIN_ID).join("manifest.json");
     if plugin.is_file() {
-        r.line(Level::Ok, "plugin installed", None);
+        let pv = std::fs::read_to_string(&plugin)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["version"].as_str().map(str::to_owned));
+        let dv = daemon.as_ref().and_then(|s| s["daemon_version"].as_str());
+        match (pv.as_deref(), dv) {
+            (Some(pv), Some(dv)) if pv != dv => {
+                r.line(Level::Warn, format!("plugin {pv} differs from daemon {dv}"), Some("update plugin and run omarchy-restart-shell"));
+            }
+            (Some(pv), _) => r.line(Level::Ok, format!("plugin {pv} installed"), None),
+            (None, _) => r.line(Level::Ok, "plugin installed", None),
+        }
     } else {
         r.line(Level::Warn, "plugin not installed", Some(SETUP_HINT));
     }

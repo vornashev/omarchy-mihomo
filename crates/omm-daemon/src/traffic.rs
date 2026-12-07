@@ -197,6 +197,11 @@ impl Store {
         self.geo.country.is_some()
     }
 
+    /// Look up `(asn, org, country)` for an IP using loaded MMDB databases.
+    pub fn lookup_geo(&mut self, ip: &str) -> (u32, String, String) {
+        self.geo.lookup(ip)
+    }
+
     /// Our own country database is in use and a month old.
     pub fn own_country_stale(&self) -> bool {
         if find(&self.core_home, &["country.mmdb", "geoip.metadb"]).is_some() {

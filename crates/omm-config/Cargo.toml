@@ -3,6 +3,7 @@ name = "omm-config"
 description = "Profiles, overrides and runtime config generation for omarchy-mihomo"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

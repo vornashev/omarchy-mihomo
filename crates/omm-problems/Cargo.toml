@@ -3,6 +3,7 @@ name = "omm-problems"
 description = "Collects failed connections from mihomo logs into problem records"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

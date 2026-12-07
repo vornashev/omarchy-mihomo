@@ -15,7 +15,10 @@ Item {
   property var conns: []
   property string search: ""
   property int cursor: 0
+  property bool paused: false
+  property bool confirmCloseAll: false
   readonly property bool typing: filter.input.activeFocus || connMenu.visible
+  readonly property bool hasSubsetFilter: search.trim() !== "" && shown.length > 0 && shown.length < conns.length
 
   readonly property var shown: conns.filter(function(c) {
     return search === "" || SM.connMatches(c, search.toLowerCase())
@@ -31,11 +34,45 @@ Item {
     })
   }
   function closeConn(c) { svc.request("connections.close", { id: c.id }, function() { reload() }) }
+  function closeFiltered() {
+    var ids = shown.map(function(c) { return c.id })
+    if (ids.length === 0) return
+    var left = ids.length
+    var closed = 0
+    ids.forEach(function(id) {
+      svc.request("connections.close", { id: id }, function(r, err) {
+        if (!err) closed++
+        if (--left === 0) {
+          if (root.panel && closed > 0) root.panel.notify(MihomoI18n.t("closedConns").arg(closed))
+          root.reload()
+        }
+      })
+    })
+  }
+  function requestCloseAll() {
+    if (!confirmCloseAll) {
+      confirmCloseAll = true
+      closeAllConfirmTimer.restart()
+      return
+    }
+    confirmCloseAll = false
+    closeAllConfirmTimer.stop()
+    svc.request("connections.close", null, function(r, err) {
+      if (err && root.panel) root.panel.notify(err.message)
+      root.reload()
+    })
+  }
+  Timer { id: closeAllConfirmTimer; interval: 4000; onTriggered: root.confirmCloseAll = false }
+  function togglePause() {
+    paused = !paused
+    if (!paused) reload()
+  }
 
   function move(dx, dy) { cursor = Math.max(0, Math.min(shown.length - 1, cursor + dy)); list.positionViewAtIndex(cursor, ListView.Contain) }
   function remove() { if (shown[cursor]) closeConn(shown[cursor]) }
   function textKey(t) {
     if (t === "/") filter.input.forceActiveFocus()
+    else if (t === "p") togglePause()
     else if (t === "r" && shown[cursor]) ruleFor(shown[cursor], RuleModels.quickDefault(RuleModels.origin(shown[cursor])), false)
     else if (t === "R" && shown[cursor]) ruleFor(shown[cursor], RuleModels.quickDefault(RuleModels.origin(shown[cursor])), true)
     else if (t === "m" && shown[cursor]) openMenu(shown[cursor], null)
@@ -70,20 +107,26 @@ Item {
   Connections { target: root.panel; function onConnectionsFilterChanged() { root.takeFilter() } }
 
   Component.onCompleted: { takeFilter(); reload() }
-  Timer { interval: 2000; running: true; repeat: true; onTriggered: root.reload() }
+  Timer { id: pollTimer; interval: 2000; running: !root.paused; repeat: true; onTriggered: root.reload() }
 
   Row {
     id: head
     width: parent.width
+    spacing: Style.space(8)
     Column {
-      width: parent.width - filter.width - closeAll.width - Style.space(8)
+      width: Math.max(Style.space(120), parent.width - filter.width - pauseBtn.width - (closeFilteredBtn.visible ? closeFilteredBtn.width + parent.spacing : 0) - closeAll.width - parent.spacing * 3)
       spacing: Style.space(3)
       Txt { text: MihomoI18n.t("connectionsTitle"); bold: true; font.pixelSize: Style.font.heading }
-      Txt { text: MihomoI18n.t("connectionsSubtitle").arg(root.conns.length); dim: true; font.pixelSize: Style.font.body }
+      Txt {
+        width: parent.width
+        elide: Text.ElideRight
+        text: MihomoI18n.t("connectionsSubtitle").arg(root.conns.length) + (root.paused ? " · " + MihomoI18n.t("pausedTag") : "")
+        dim: true; font.pixelSize: Style.font.body
+      }
     }
     Field {
       id: filter
-      width: Style.space(180)
+      width: Style.space(160)
       anchors.verticalCenter: parent.verticalCenter
       icon: Icons.search
       placeholder: MihomoI18n.t("filter")
@@ -91,8 +134,35 @@ Item {
       onAccepted: { input.focus = false; root.panel.forceKeys() }
       onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
     }
-    Item { width: Style.space(8); height: 1 }
-    Btn { id: closeAll; anchors.verticalCenter: parent.verticalCenter; icon: Icons.close; text: MihomoI18n.t("closeAll"); onClicked: root.svc.request("connections.close", null, function() { root.reload() }) }
+    Btn {
+      id: pauseBtn
+      objectName: "pauseConnsBtn"
+      anchors.verticalCenter: parent.verticalCenter
+      ghost: !root.paused
+      icon: root.paused ? Icons.play : Icons.timer
+      text: root.paused ? MihomoI18n.t("resume") : MihomoI18n.t("pause")
+      keyHint: "p"
+      onClicked: root.togglePause()
+    }
+    Btn {
+      id: closeFilteredBtn
+      objectName: "closeFilteredBtn"
+      visible: root.hasSubsetFilter
+      anchors.verticalCenter: parent.verticalCenter
+      icon: Icons.close
+      text: MihomoI18n.t("closeFiltered").arg(root.shown.length)
+      onClicked: root.closeFiltered()
+    }
+    Btn {
+      id: closeAll
+      objectName: "closeAllConnsBtn"
+      anchors.verticalCenter: parent.verticalCenter
+      primary: root.confirmCloseAll
+      icon: Icons.close
+      text: root.confirmCloseAll ? MihomoI18n.t("confirmAction") : MihomoI18n.t("closeAll")
+      enabled: root.conns.length > 0
+      onClicked: root.requestCloseAll()
+    }
   }
 
   ListView {

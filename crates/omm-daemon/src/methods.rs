@@ -26,6 +26,48 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
         "proxy_providers.get" | "proxy_catalog.get" | "proxy_nodes.list" | "proxy_nodes.get" | "proxy_groups.list" | "proxy_groups.get" => {
             state.config.proxy_read(state, method, params).await
         }
+        "proxy_providers.list" => {
+            let r = state.core.proxy_providers().await.map_err(core_err)?;
+            let items: Vec<Value> = r
+                .providers
+                .into_values()
+                .filter(|p| p.vehicle_type != "Compatible")
+                .map(|p| {
+                    let alive = p.proxies.iter().filter(|n| n.last_delay().is_some_and(|d| d > 0)).count();
+                    let failed = p.proxies.iter().filter(|n| n.last_delay() == Some(0)).count();
+                    json!({
+                        "name": p.name,
+                        "vehicle": p.vehicle_type,
+                        "updated_at": p.updated_at,
+                        "test_url": p.test_url,
+                        "count": p.proxies.len(),
+                        "alive": alive,
+                        "failed": failed,
+                        "usage": p.subscription_info.map(|u| json!({
+                            "upload": u.upload,
+                            "download": u.download,
+                            "total": u.total,
+                            "expire": (u.expire > 0).then_some(u.expire),
+                        })),
+                    })
+                })
+                .collect();
+            Ok(json!({ "items": items }))
+        }
+        "proxy_providers.refresh" => {
+            #[derive(Deserialize)]
+            struct P { name: String }
+            let p: P = parse(params)?;
+            state.core.update_proxy_provider(&p.name).await.map_err(core_err)?;
+            Ok(json!({ "ok": true, "name": p.name }))
+        }
+        "proxy_providers.healthcheck" => {
+            #[derive(Deserialize)]
+            struct P { name: String }
+            let p: P = parse(params)?;
+            state.core.healthcheck_proxy_provider(&p.name).await.map_err(core_err)?;
+            Ok(json!({ "ok": true, "name": p.name }))
+        }
         "proxy_nodes.history" | "proxy_groups.history" => state.config.proxy_history(method, params).await,
         "proxy_config.convert" => {
             let definition = if let Some(text) = params.get("yaml").and_then(Value::as_str) {
@@ -142,6 +184,7 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
             let r = state.core.group_delay(&p.name, p.url(), p.timeout()).await.map_err(core_err)?;
             to_value(r)
         }
+        "proxies.exit_ip" => to_value(crate::route_check::exit_ip(state).await?),
 
         "connections.list" => to_value(state.core.connections().await.map_err(core_err)?),
         "connections.close" => {
@@ -288,6 +331,22 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
             to_value(state.config.update(state, p.id, p.force).await)
         }
         "profiles.select" => to_value(state.config.select(state, &parse::<IdParam>(params)?.id).await?),
+        "profiles.edit" => {
+            #[derive(Deserialize)]
+            struct P {
+                id: String,
+                #[serde(default)]
+                name: Option<String>,
+                #[serde(default)]
+                url: Option<String>,
+                #[serde(default, deserialize_with = "opt_opt")]
+                user_agent: Option<Option<String>>,
+                #[serde(default, deserialize_with = "opt_opt")]
+                interval_hours: Option<Option<u32>>,
+            }
+            let p: P = parse(params)?;
+            state.config.edit_profile(state, &p.id, p.name, p.url, p.user_agent, p.interval_hours).await
+        }
         "profiles.remove" => state.config.remove(state, &parse::<IdParam>(params)?.id).await,
 
         "problems.list" => {
@@ -439,6 +498,12 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
             let probe = crate::route_check::probe_for(p.host.trim(), p.port);
             let results = crate::route_check::check(state, &probe, &p.targets).await;
             Ok(json!({ "probe": probe, "results": results }))
+        }
+        "rules.explain" => {
+            let q: crate::route_check::ExplainQuery = parse(params)?;
+            let rules = state.core.rules().await.map_err(core_err)?;
+            let mode = state.status().core.mode.unwrap_or_else(|| "rule".into());
+            to_value(crate::route_check::explain(&rules.rules, &mode, &q)?)
         }
         "rules.save" => {
             #[derive(Deserialize)]
@@ -630,6 +695,15 @@ fn yes() -> bool {
     true
 }
 
+/// Distinguish an omitted field (`None`) from an explicit JSON `null` (`Some(None)`).
+fn opt_opt<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Deserialize::deserialize(d).map(Some)
+}
+
 fn normalize(kind: MatchKind, value: &str) -> Result<String, RpcError> {
     omm_config::rules::normalize(kind, value).map_err(|e| RpcError::new(ErrorCode::BadRequest, e.to_string()))
 }
@@ -726,7 +800,7 @@ fn db_err(e: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, format!("database: {e}"))
 }
 
-fn core_err(e: mihomo_api::Error) -> RpcError {
+pub(crate) fn core_err(e: mihomo_api::Error) -> RpcError {
     let code = match &e {
         mihomo_api::Error::Connect { .. } => ErrorCode::CoreUnavailable,
         mihomo_api::Error::Status { status: 404, .. } => ErrorCode::NotFound,

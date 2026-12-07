@@ -79,6 +79,18 @@ function text(n, t, clock) {
     return { title: t("nGroupAlive").arg(d.group), body: "", click: "" }
   case "subscription":
     return { title: t("nSubFailed").arg(d.name), body: t("nSubFailedBody").arg(d.error || ""), click: t("afClickDefault") }
+  case "subscription_quota":
+    return {
+      title: (d.exhausted ? t("nSubExhausted") : t("nSubQuota")).arg(d.name),
+      body: t("nSubQuotaBody").arg(bytes(d.used, t)).arg(bytes(d.total, t)).arg(d.percent || 0),
+      click: t("afClickDefault")
+    }
+  case "subscription_expiry":
+    return {
+      title: (d.expired ? t("nSubExpired") : t("nSubExpiry")).arg(d.name),
+      body: d.expired ? t("nSubExpiredBody") : t("nSubExpiryBody").arg(d.days_left || 0),
+      click: t("afClickDefault")
+    }
   case "orphans":
     var gone = []
     ;(d.rules || []).forEach(function(r) { if (gone.indexOf(r.target) === -1) gone.push(r.target) })

@@ -3,6 +3,7 @@ name = "mihomo-api"
 description = "Client for the mihomo external controller over a unix socket"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

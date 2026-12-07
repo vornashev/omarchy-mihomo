@@ -3,6 +3,7 @@ name = "omm-proto"
 description = "Wire protocol between omarchy-mihomod and its clients"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

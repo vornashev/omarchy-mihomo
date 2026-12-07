@@ -15,9 +15,9 @@ function connMatches(c, query) {
   return has(m.host + " " + m.sniffHost + " " + m.destinationIP + " " + m.process + " " + c.chains.join(" "), query)
 }
 
-// [{ kind: "page" | "host" | "conn" | "rule", label, detail, page?, problem?, query?, rule? }]
+// [{ kind: "page" | "host" | "conn" | "rule" | "group" | "proxy" | "site", label, detail, page?, problem?, query?, rule?, site? }]
 // Connections are grouped by host, at most three of them.
-function results(query, pages, hosts, conns, rules, limit) {
+function results(query, pages, hosts, conns, rules, limit, proxies, sites) {
   var q = String(query || "").trim().toLowerCase()
   if (!q) return []
   var out = []
@@ -43,6 +43,32 @@ function results(query, pages, hosts, conns, rules, limit) {
   })
   ;(rules || []).forEach(function(r) {
     if (has(r.value, q) || has(r.target, q) || has(r.note, q)) out.push({ kind: "rule", label: r.value, detail: r.kind + " → " + r.target, rule: r })
+  })
+  var groupHits = 0
+  var seenNodes = {}
+  var nodeHits = 0
+  ;(proxies || []).forEach(function(g) {
+    if (!g || g.name === "GLOBAL") return
+    if (groupHits < 3 && has(g.name, q)) {
+      groupHits++
+      out.push({ kind: "group", label: g.name, detail: (g.kind || "") + (g.now ? " → " + g.now : ""), query: g.name })
+    }
+    ;(g.members || []).forEach(function(m) {
+      if (nodeHits >= 4 || !m || !m.name || seenNodes[m.name]) return
+      if (has(m.name, q)) {
+        seenNodes[m.name] = true
+        nodeHits++
+        out.push({ kind: "proxy", label: m.name, detail: g.name + (m.delay > 0 ? " · " + m.delay + " ms" : ""), query: m.name })
+      }
+    })
+  })
+  var siteHits = 0
+  ;(sites || []).forEach(function(s) {
+    if (siteHits >= 3 || !s) return
+    if (has(s.name, q) || has(s.url, q)) {
+      siteHits++
+      out.push({ kind: "site", label: s.name || s.url, detail: s.url || "", query: s.name || s.url, site: s })
+    }
   })
   return out.slice(0, limit || 8)
 }

@@ -860,8 +860,10 @@ var strings = {
 
   logsTitle: "Логи", logsSubtitle: "Поток журнала ядра", lvlAll: "Все", lvlWarn: "Предупреждения", lvlError: "Ошибки",
   noLogs: "Пока пусто",
-  lvlWarnShort: "Предупр.", logsClear: "Очистить", logsFollowing: "следить за концом", logsFollow: "к концу журнала",
-  logsShortcuts: "/ фильтр   f следить   c очистить", logsWaiting: "Ожидание сообщений ядра…",
+  lvlWarnShort: "Предупр.", lvlInfoShort: "Инфо", lvlDebugShort: "Отладка",
+  logsClear: "Очистить", logsCopy: "Копировать видимые логи", logsCopied: "Скопировано строк: %1",
+  logsFollowing: "следить за концом", logsFollow: "к концу журнала",
+  logsShortcuts: "/ фильтр   f следить   y копировать   c очистить", logsWaiting: "Ожидание сообщений ядра…",
   logsNoMatches: "Нет сообщений по выбранному фильтру", logsCoreStopped: "Ядро остановлено — новые сообщения не поступают",
 
   settingsTitle: "Настройки", settingsSubtitle: "Применяются поверх любого профиля",
@@ -874,8 +876,9 @@ var strings = {
   rightClick: "Правый клик по значку", rightClickHint: "Уведомления всегда показываются у значка",
   windowCompact: "Компактное", windowNormal: "Обычное", windowLarge: "Большое",
   openFull: "Открыть полностью", compactProxies: "ПРОКСИ",
-  titleSearch: "Поиск по разделам, хостам, соединениям, правилам", titleSearchEmpty: "Ничего не нашлось",
+  titleSearch: "Поиск по разделам, хостам, соединениям, правилам, прокси, сайтам  (Ctrl+K)", titleSearchEmpty: "Ничего не нашлось",
   searchPage: "раздел", searchHost: "хост", searchConn: "соединение", searchRule: "правило",
+  searchGroup: "группа", searchProxy: "узел", searchSite: "сайт",
   footerPick: "Выбор", footerSection: "Раздел", footerSearch: "Поиск", footerOpen: "Открыть", footerClose: "Закрыть",
   settingsSaved: "Настройки сохранены и применены",
   // Site checks
@@ -906,6 +909,88 @@ var strings = {
   compareRepeats: "Попыток на адрес",
   compareResultLegend: "Медианная задержка / неудачные запросы (%)",
   compareUseOrder: "Использовать порядок в черновике",
+
+  // DNS cache flush
+  dnsCache: "Кэш",
+  dnsCacheHint: "Очистить кэшированные DNS-ответы или сбросить пул Fake-IP, если приложения держат старые адреса 198.18.x.x.",
+  dnsFlush: "Сбросить DNS-кэш",
+  dnsFlushFakeIp: "Сбросить Fake-IP",
+  dnsFlushFakeIpHint: "Удаляет сопоставления Fake-IP; открытым приложениям может понадобиться переподключение",
+  dnsCacheFlushed: "DNS-кэш очищен",
+  dnsFakeIpFlushed: "Кэш Fake-IP очищен",
+
+  // Runtime proxy providers
+  providerSummary: "%1 · узлов: %2 (ок: %3, ошибок: %4)",
+  providerRefresh: "Обновить провайдер",
+  providerHealthcheck: "Проверить узлы",
+  providerRefreshed: "Провайдер обновлён",
+  providerChecked: "Проверка завершена",
+
+  // Subscription quota & expiry notices
+  nSubExhausted: "Трафик подписки %1 исчерпан",
+  nSubQuota: "Трафик подписки %1 заканчивается",
+  nSubQuotaBody: "Использовано %1 из %2 (%3%).",
+  nSubExpired: "Срок подписки %1 истёк",
+  nSubExpiry: "Подписка %1 скоро истекает",
+  nSubExpiredBody: "Продлите подписку или переключитесь на другой профиль.",
+  nSubExpiryBody: "Осталось дней: %1.",
+
+  // Profile metadata edit & safe actions
+  save: "Сохранить",
+  clear: "Очистить",
+  pause: "Пауза",
+  resume: "Продолжить",
+  pausedTag: "пауза",
+  confirmAction: "Точно?",
+  confirmDeleteHint: "Нажмите ещё раз для удаления",
+  hintProfileEditMeta: "Изменить параметры профиля",
+  profileEditTitle: "Параметры профиля",
+  profileFieldName: "Название",
+  profileFieldUrl: "URL подписки",
+  profileFieldUserAgent: "User-Agent",
+  profileFieldInterval: "Интервал обновления (часы)",
+  profileFieldDefault: "по умолчанию",
+  profileNameRequired: "Название профиля не может быть пустым",
+  profileUrlRequired: "URL подписки не может быть пустым",
+  profileIntervalInvalid: "Введите положительное целое число часов",
+  profileMetaSaved: "Параметры профиля сохранены",
+
+  // Sites routing & Exit IP
+  siteRoute: "Маршрутизировать сайт",
+  exitIpCheck: "Exit IP",
+  exitIpHint: "Проверить внешний IP через mixed-port ядра",
+
+  // Core lifecycle & config snapshots
+  coreStart: "Запустить",
+  coreRestart: "Перезапустить",
+  coreStop: "Остановить",
+  coreStarted: "Ядро запущено",
+  coreRestarted: "Ядро перезапущено",
+  snapshotsTitle: "Снапшоты конфига",
+  snapshotsHint: "Предыдущие проверенные runtime-конфиги сохраняются автоматически перед каждым применением.",
+  snapshotsEmpty: "Сохранённых снапшотов пока нет",
+  snapshotsRestore: "Восстановить",
+  snapshotsRestored: "Восстановлен снапшот %1",
+
+  // Problems & Connections
+  problemsClearHint: "Удалить все записанные проблемы (два нажатия)",
+  problemsCleared: "Удалено проблем: %1",
+  closeFiltered: "Закрыть %1",
+
+  // Route explain
+  explainBtn: "Проверить правило",
+  explainPlaceholder: "хост, URL или IP (напр. claude.ai:443)",
+  explainModeNote: "режим: %1 (правила действуют в режиме rule)",
+  explainNoMatch: "точного совпадения нет (правил: %1)",
+  explainUnknownBefore: "выше есть rule-set/geo правил: %1 — могут сработать",
+
+  // Backup UX & version skew
+  backupIncludeProfiles: "Включать профили и ссылки подписок",
+  backupIncludeProfilesHint: "Выключите, чтобы сохранить только настройки, автоматику, сайты и правила без приватных токенов",
+  backupBrowse: "Выбрать файл бэкапа для импорта",
+  backupSaveAs: "Сохранить бэкап в выбранный файл…",
+  backupLocalPath: "Выберите локальный путь к файлу",
+  versionSkewBanner: "Версия плагина %1 отличается от запущенного демона %2. Перезапустите omarchy-mihomod или обновите установку.",
 
   never: "никогда", justNow: "только что", minAgo: "%1 мин назад", hAgo: "%1 ч назад", dAgo: "%1 дн назад",
   unitB: "Б", unitKB: "КБ", unitMB: "МБ", unitGB: "ГБ", unitTB: "ТБ", perSec: "/с"

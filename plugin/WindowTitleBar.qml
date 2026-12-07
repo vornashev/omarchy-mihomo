@@ -14,8 +14,10 @@ Rectangle {
   property var hosts: []
   property var conns: []
   property var rules: []
+  property var proxies: []
+  property var sites: []
   property int cursor: 0
-  readonly property var results: SM.results(search.text, panel ? panel.pages : [], hosts, conns, rules, 8)
+  readonly property var results: SM.results(search.text, panel ? panel.pages : [], hosts, conns, rules, 8, proxies, sites)
   property bool applying: false
 
   function focusSearch() {
@@ -35,6 +37,8 @@ Rectangle {
     if (item.kind === "page") panel.showPage(item.page)
     else if (item.kind === "host") panel.openEditor({ problem: item.problem })
     else if (item.kind === "conn") panel.showConnections(item.query)
+    else if (item.kind === "group" || item.kind === "proxy") panel.showPage("proxies")
+    else if (item.kind === "site") panel.showPage("sites")
     else panel.openRule({ from: "rules", rule: item.rule })
   }
 
@@ -82,7 +86,11 @@ Rectangle {
   Connections {
     target: search.input
     function onActiveFocusChanged() {
-      if (search.input.activeFocus) root.svc.request("rules.list", null, function(r) { if (r) root.rules = r.items }, true)
+      if (search.input.activeFocus) {
+        root.svc.request("rules.list", null, function(r) { if (r) root.rules = r.items }, true)
+        root.svc.request("proxies.list", null, function(r) { if (Array.isArray(r)) root.proxies = r }, true)
+        root.svc.request("sites.list", null, function(r) { if (r && Array.isArray(r.sites)) root.sites = r.sites }, true)
+      }
     }
   }
 
@@ -161,7 +169,7 @@ Rectangle {
             clip: true
             spacing: Style.space(8)
             Txt {
-              text: modelData.kind === "page" ? modelData.icon : ({ host: Icons.problems, conn: Icons.connections, rule: Icons.rules })[modelData.kind]
+              text: modelData.kind === "page" ? modelData.icon : ({ host: Icons.problems, conn: Icons.connections, rule: Icons.rules, group: Icons.proxies, proxy: Icons.proxies, site: Icons.sites })[modelData.kind]
               faint: true; anchors.verticalCenter: parent.verticalCenter
             }
             Txt { text: modelData.label; anchors.verticalCenter: parent.verticalCenter }
@@ -171,7 +179,7 @@ Rectangle {
             id: kindText
             anchors.right: parent.right; anchors.rightMargin: Style.space(8)
             anchors.verticalCenter: parent.verticalCenter
-            text: MihomoI18n.t({ page: "searchPage", host: "searchHost", conn: "searchConn", rule: "searchRule" }[modelData.kind])
+            text: MihomoI18n.t({ page: "searchPage", host: "searchHost", conn: "searchConn", rule: "searchRule", group: "searchGroup", proxy: "searchProxy", site: "searchSite" }[modelData.kind])
             faint: true; font.pixelSize: Style.font.bodySmall
           }
           MouseArea {

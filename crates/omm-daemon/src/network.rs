@@ -105,10 +105,14 @@ async fn recover(state: Arc<State>, generation: u64) {
         return;
     }
     // Clash Verge's core, observed read-only, is not ours to disturb.
-    if state.config.owns_core(&state)
-        && let Err(e) = state.core.close_all_connections().await
-    {
-        tracing::warn!("closing connections after a network change: {e}");
+    if state.config.owns_core(&state) {
+        if let Err(e) = state.core.close_all_connections().await {
+            tracing::warn!("closing connections after a network change: {e}");
+        }
+        // Clear stale ISP/captive-portal DNS records (keep Fake-IP mappings intact).
+        if let Err(e) = state.core.flush_dns().await {
+            tracing::debug!("flushing DNS cache after a network change: {e}");
+        }
     }
     let Ok(p) = state.core.proxies().await else { return };
     let groups: Vec<String> = crate::methods::groups(&p)

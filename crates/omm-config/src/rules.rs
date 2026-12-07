@@ -188,6 +188,23 @@ impl MatchKind {
             MatchKind::Not => "NOT",
         }
     }
+
+    /// Map a rule type name as reported by mihomo `GET /rules` (e.g.
+    /// `"DomainSuffix"`, `"IPCIDR"`, `"Process"`) back to `MatchKind`.
+    pub fn from_core_type(kind: &str) -> Option<MatchKind> {
+        let k = kind.trim();
+        if k.eq_ignore_ascii_case("IPCIDR6") {
+            return Some(MatchKind::IpCidr);
+        }
+        if k.eq_ignore_ascii_case("ProcessName") {
+            return Some(MatchKind::ProcessName);
+        }
+        MatchKind::ALL
+            .iter()
+            .copied()
+            .find(|m| m.core_type().eq_ignore_ascii_case(k))
+            .or_else(|| MatchKind::from_keyword(k))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

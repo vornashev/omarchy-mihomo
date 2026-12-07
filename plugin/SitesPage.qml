@@ -19,6 +19,8 @@ Item {
   property int cursor: 0
   property string sort: "custom"
   property bool loaded: false
+  property var exitIp: null
+  property bool checkingExitIp: false
   readonly property var shown: SiteModels.sorted(sites, results, sort)
   readonly property var current: shown[cursor] || null
   readonly property bool busy: Object.keys(testing).length > 0
@@ -97,6 +99,41 @@ Item {
   function add() { dialog.edit(null) }
   function edit(s) { if (s) dialog.edit(s) }
   function openSite(s) { if (s) Qt.openUrlExternally(s.url) }
+  function hostOf(url) {
+    var m = String(url || "").match(/^[a-z]+:\/\/(?:\[([^\]]+)\]|([^\/:?#]+))/i)
+    return m ? (m[1] || m[2] || "").toLowerCase() : ""
+  }
+  function routeSite(s) {
+    if (!s || !panel || !panel.openRule) return
+    var h = hostOf(s.url)
+    if (!h) return
+    var res = results[s.id] || null
+    var isIp = /^\d+\.\d+\.\d+\.\d+$/.test(h) || h.indexOf(":") !== -1
+    panel.openRule({
+      from: "sites",
+      kind: isIp ? "ip-cidr" : "domain-suffix",
+      value: isIp ? h : h.replace(/^www\./, ""),
+      origin: {
+        host: h,
+        ip: isIp ? h : "",
+        process: "",
+        process_path: "",
+        port: String(s.url || "").indexOf("http://") === 0 ? "80" : "443",
+        network: "tcp",
+        route: res && res.chain && res.chain.length ? res.chain.join(" → ") : "",
+        rule: res && res.rule ? res.rule : ""
+      }
+    })
+  }
+  function checkExitIp() {
+    if (checkingExitIp) return
+    checkingExitIp = true
+    svc.request("proxies.exit_ip", null, function(r, err) {
+      root.checkingExitIp = false
+      if (err) { if (root.panel) root.panel.notify(err.message); return }
+      root.exitIp = r
+    })
+  }
   function copyUrl(s) {
     if (!s) return
     clipboard.text = s.url
@@ -122,6 +159,7 @@ Item {
     if (t === "t") checkAll()
     else if (t === "n" || t === "a") add()
     else if (t === "e") edit(current)
+    else if (t === "r") routeSite(current)
     else if (t === "o") openSite(current)
     else if (t === "m" && current) openMenu(current, null)
     else if (t === "[") shift(-1)
@@ -139,7 +177,7 @@ Item {
       width: parent.width
       spacing: Style.space(8)
       Column {
-        width: parent.width - addBtn.width - allBtn.width - parent.spacing * 2
+        width: parent.width - exitBtn.width - addBtn.width - allBtn.width - parent.spacing * 3
         spacing: Style.space(3)
         Txt { text: MihomoI18n.t("sitesTitle"); bold: true; font.pixelSize: Style.font.heading }
         Txt {
@@ -151,6 +189,17 @@ Item {
               .concat(SiteModels.lastChecked(root.results) ? [MihomoI18n.t("sitesChecked").arg(root.svc.ago(SiteModels.lastChecked(root.results)))] : []).join(" · ")
           dim: true; font.pixelSize: Style.font.body
         }
+      }
+      Btn {
+        id: exitBtn
+        objectName: "exitIpBtn"
+        icon: Icons.ip
+        text: root.exitIp ? (root.exitIp.ip + (root.exitIp.country ? " · " + root.exitIp.country : "")) : MihomoI18n.t("exitIpCheck")
+        tooltip: root.exitIp
+          ? [root.exitIp.ip, root.exitIp.country, root.exitIp.org, root.exitIp.chain && root.exitIp.chain.length ? root.exitIp.chain.join(" → ") : "", root.exitIp.delay ? root.exitIp.delay + " " + MihomoI18n.t("ms") : ""].filter(function(x) { return !!x }).join(" · ")
+          : MihomoI18n.t("exitIpHint")
+        busy: root.checkingExitIp
+        onClicked: root.checkExitIp()
       }
       Btn { id: addBtn; objectName: "siteAdd"; icon: Icons.add; text: MihomoI18n.t("add"); keyHint: "n"; onClicked: root.add() }
       Btn {
@@ -273,6 +322,7 @@ Item {
     KeyHint { key: "Enter"; label: MihomoI18n.t("keyCheck") }
     KeyHint { key: "t"; label: MihomoI18n.t("keyCheckAll") }
     KeyHint { key: "e"; label: MihomoI18n.t("keyEdit") }
+    KeyHint { key: "r"; label: MihomoI18n.t("keyRoute") }
     KeyHint { visible: root.sort === "custom"; key: "[ ]"; label: MihomoI18n.t("keyReorder") }
     KeyHint { key: "Del"; label: MihomoI18n.t("keyDelete") }
   }
@@ -282,6 +332,7 @@ Item {
     objectName: "siteMenu"
     property var site: null
     ActionMenuItem { glyph: Icons.test; text: MihomoI18n.t("siteCheck"); keyHint: "Enter"; onTriggered: root.check(siteMenu.site) }
+    ActionMenuItem { objectName: "siteRoute"; glyph: Icons.ruleAdd; text: MihomoI18n.t("siteRoute"); keyHint: "r"; onTriggered: root.routeSite(siteMenu.site) }
     ActionMenuItem { glyph: Icons.edit; text: MihomoI18n.t("siteEdit"); keyHint: "e"; onTriggered: root.edit(siteMenu.site) }
     ActionMenuItem { glyph: Icons.globe; text: MihomoI18n.t("siteOpen"); keyHint: "o"; onTriggered: root.openSite(siteMenu.site) }
     ActionMenuItem { glyph: Icons.copy; text: MihomoI18n.t("siteCopy"); onTriggered: root.copyUrl(siteMenu.site) }

@@ -1,7 +1,6 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons
 import qs.Commons as Commons
 import "Notices.js" as Notices
 
@@ -31,6 +30,9 @@ Item {
 
   readonly property bool connected: sock.connected
   property var status: null
+  property string pluginVersion: ""
+  readonly property string daemonVersion: status && status.daemon_version ? String(status.daemon_version) : ""
+  readonly property bool versionSkew: pluginVersion !== "" && daemonVersion !== "" && pluginVersion !== daemonVersion
   readonly property bool coreRunning: !!(status && status.core && status.core.running)
   onCoreRunningChanged: if (!coreRunning) traffic = { up: 0, down: 0 }
   readonly property string mode: status && status.core && status.core.mode ? status.core.mode : ""
@@ -202,6 +204,22 @@ Item {
         if (m) out[m[1]] = m[2]
       }
       root.themeColors = out
+    }
+  }
+
+  FileView {
+    id: manifestFile
+    path: {
+      var u = String(Qt.resolvedUrl("../manifest.json"))
+      if (u.indexOf("file://") === 0) u = u.slice(7)
+      try { return decodeURIComponent(u) } catch (e) { return u }
+    }
+    printErrors: false
+    onLoaded: {
+      try {
+        var m = JSON.parse(text())
+        if (m && m.version) root.pluginVersion = String(m.version)
+      } catch (e) {}
     }
   }
 

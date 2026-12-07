@@ -11,19 +11,28 @@ Item {
   property var panel
 
   property string tab: "all"   // all | direct | proxy | off
+  property string search: ""
   property var rules: []
   property var history: []
   property bool showHistory: false
   property bool showSets: false
+  property bool showExplain: false
+  property bool explaining: false
+  property var explainResult: null
   onShowHistoryChanged: if (showHistory) showSets = false
   onShowSetsChanged: if (showSets) showHistory = false
   property int cursor: 0
-  readonly property bool typing: showSets && ruleSetsPanel.typing
+  readonly property bool typing: (showSets && ruleSetsPanel.typing) || searchField.input.activeFocus || (showExplain && explainField.input.activeFocus)
 
   readonly property var shown: rules.filter(function(r) {
-    if (tab === "direct") return r.enabled && (r.effective_target || r.target) === "DIRECT"
-    if (tab === "proxy") return r.enabled && (r.effective_target || r.target) !== "DIRECT"
-    if (tab === "off") return !r.enabled
+    if (tab === "direct" && !(r.enabled && (r.effective_target || r.target) === "DIRECT")) return false
+    if (tab === "proxy" && !(r.enabled && (r.effective_target || r.target) !== "DIRECT")) return false
+    if (tab === "off" && r.enabled) return false
+    if (search.trim() !== "") {
+      var q = search.trim().toLowerCase()
+      var hay = [r.value, r.target, r.effective_target, r.line, r.kind, r.note].filter(Boolean).join(" ").toLowerCase()
+      if (hay.indexOf(q) === -1) return false
+    }
     return true
   })
   readonly property var orphanRules: rules.filter(function(r) { return r.orphan })
@@ -51,6 +60,26 @@ Item {
   function rollbackTo(change) {
     svc.request("rules.rollback", { to: change.id }, function(r, err) { if (!err) panel.notify(MihomoI18n.t("rolledBack").arg(r.undone)); after(null, err) })
   }
+  function runExplain() {
+    var q = explainField.text.trim()
+    if (!q || explaining) return
+    explaining = true
+    svc.request("rules.explain", { host: q }, function(r, err) {
+      root.explaining = false
+      root.explainResult = err ? { error: err.message } : r
+    })
+  }
+  function explainSummary(r) {
+    if (!r) return ""
+    if (r.error) return r.error
+    var parts = []
+    if (r.mode && r.mode !== "rule") parts.push(MihomoI18n.t("explainModeNote").arg(r.mode))
+    if (r.matched) parts.push("#" + r.matched.index + " " + r.matched.line + " → " + r.matched.target)
+    else parts.push(MihomoI18n.t("explainNoMatch").arg(r.total_rules || 0))
+    var u = r.unknown_before ? r.unknown_before.length : 0
+    if (u > 0) parts.push(MihomoI18n.t("explainUnknownBefore").arg(u))
+    return parts.join(" · ")
+  }
 
   function move(dx, dy) {
     if (showHistory || showSets) return
@@ -69,8 +98,10 @@ Item {
   function remove() { if (!showHistory && !showSets && shown[cursor]) del(shown[cursor]) }
   function textKey(t) {
     if (t === "H") { showHistory = !showHistory; return }
+    if (t === "?") { showExplain = !showExplain; if (showExplain) explainField.input.forceActiveFocus(); return }
     if (showHistory || showSets) return
-    if (t === " " || t === "o") { if (shown[cursor]) toggle(shown[cursor]) }
+    if (t === "/") searchField.input.forceActiveFocus()
+    else if (t === " " || t === "o") { if (shown[cursor]) toggle(shown[cursor]) }
     else if (t === "u") undoLast()
     else if (t === "n" || t === "a") add()
     else if (t === "d" && shown[cursor]) duplicate(shown[cursor])
@@ -94,10 +125,23 @@ Item {
       width: parent.width
       spacing: Style.space(10)
       Column {
-        width: parent.width - histBtn.width - setsBtn.width - Style.space(20)
+        width: parent.width - explainBtn.width - histBtn.width - setsBtn.width - Style.space(30)
         spacing: Style.space(3)
         Txt { text: MihomoI18n.t("rulesTitle"); bold: true; font.pixelSize: Style.font.heading }
         Txt { text: MihomoI18n.t("rulesSubtitle").arg(root.rules.length); dim: true; font.pixelSize: Style.font.body }
+      }
+      Btn {
+        id: explainBtn
+        objectName: "explainToggleBtn"
+        anchors.verticalCenter: parent.verticalCenter
+        icon: Icons.route
+        text: MihomoI18n.t("explainBtn")
+        keyHint: "?"
+        primary: root.showExplain
+        onClicked: {
+          root.showExplain = !root.showExplain
+          if (root.showExplain) Qt.callLater(function() { explainField.input.forceActiveFocus() })
+        }
       }
       Btn { id: setsBtn; objectName: "ruleSetsBtn"; anchors.verticalCenter: parent.verticalCenter; icon: Icons.sets; text: MihomoI18n.t("ruleSets"); primary: root.showSets; onClicked: root.showSets = !root.showSets }
       Btn { id: histBtn; anchors.verticalCenter: parent.verticalCenter; icon: Icons.history; text: MihomoI18n.t("history"); onClicked: root.showHistory = !root.showHistory }
@@ -118,6 +162,20 @@ Item {
       ]
       onPicked: function(k) { root.tab = k }
     }
+    Field {
+      id: searchField
+      objectName: "rulesSearchField"
+      visible: !root.showHistory && !root.showSets
+      anchors.right: addBtn.left
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      width: Math.max(Style.space(100), Math.min(Style.space(180), parent.width - seg.width - addBtn.width - Style.space(16)))
+      icon: Icons.search
+      placeholder: MihomoI18n.t("filter")
+      onTextChanged: { root.search = text; root.cursor = 0 }
+      onAccepted: { input.focus = false; root.panel.forceKeys() }
+      onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
+    }
     Btn {
       id: addBtn
       objectName: "addRule"
@@ -128,6 +186,54 @@ Item {
       keyHint: "N"
       onClicked: root.add()
     }
+    }
+
+    Rectangle {
+      visible: root.showExplain
+      width: parent.width
+      height: visible ? explainCol.implicitHeight + Style.space(14) : 0
+      radius: Style.cornerRadius
+      color: Util.alpha(Commons.Color.popups.text, 0.04)
+      border.width: 1
+      border.color: Util.alpha(Commons.Color.popups.text, 0.12)
+      Column {
+        id: explainCol
+        anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+        anchors.margins: Style.space(10)
+        spacing: Style.space(6)
+        Row {
+          width: parent.width
+          spacing: Style.space(8)
+          Field {
+            id: explainField
+            objectName: "explainField"
+            width: parent.width - explainRunBtn.width - Style.space(8)
+            icon: Icons.route
+            placeholder: MihomoI18n.t("explainPlaceholder")
+            onAccepted: root.runExplain()
+            onEscaped: { input.focus = false; root.showExplain = false; root.panel.forceKeys() }
+          }
+          Btn {
+            id: explainRunBtn
+            objectName: "explainRunBtn"
+            primary: true
+            icon: Icons.search
+            text: MihomoI18n.t("check")
+            busy: root.explaining
+            enabled: explainField.text.trim() !== ""
+            onClicked: root.runExplain()
+          }
+        }
+        Txt {
+          objectName: "explainResult"
+          visible: root.explainResult !== null
+          width: parent.width
+          text: root.explainSummary(root.explainResult)
+          color: root.explainResult && root.explainResult.error ? root.svc.red : Commons.Color.popups.text
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.Wrap
+        }
+      }
     }
 
     Banner {

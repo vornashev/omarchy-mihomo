@@ -20,7 +20,11 @@ Item {
   property var busy: ({})
   property bool adding: false
   property string exportingId: ""
-  readonly property bool typing: urlField.input.activeFocus || exportMenu.visible || exportDialog.visible
+  property string confirmDeleteId: ""
+  property var editing: null
+  property bool savingMeta: false
+  property string editError: ""
+  readonly property bool typing: urlField.input.activeFocus || exportMenu.visible || exportDialog.visible || editDialog.visible
 
   function reload() {
     svc.request("profiles.list", null, function(r) {
@@ -50,7 +54,62 @@ Item {
     svc.request("profiles.select", { id: p.id }, function(r, err) { panel.notify(err ? err.message : MihomoI18n.t("profileSelected").arg(p.name)); reload() })
   }
   function del(p) {
+    confirmDeleteId = ""
+    confirmDeleteTimer.stop()
     svc.request("profiles.remove", { id: p.id }, function(r, err) { if (err) panel.notify(err.message); reload() })
+  }
+  function requestDelete(p) {
+    if (!p || p.id === current) return
+    if (confirmDeleteId === p.id) { del(p); return }
+    confirmDeleteId = p.id
+    confirmDeleteTimer.restart()
+  }
+  Timer { id: confirmDeleteTimer; interval: 4000; onTriggered: root.confirmDeleteId = "" }
+
+  function openEditMeta(p) {
+    if (!p) return
+    editing = p
+    editError = ""
+    editName.text = p.name || ""
+    editUrl.text = p.source && p.source.type === "remote" ? (p.source.url || "") : ""
+    editUserAgent.text = p.source && p.source.type === "remote" ? (p.source.user_agent || "") : ""
+    editInterval.text = p.interval_hours ? String(p.interval_hours) : ""
+    editDialog.open()
+    Qt.callLater(function() { editName.input.forceActiveFocus() })
+  }
+  function saveEditMeta() {
+    if (!editing || savingMeta) return
+    var name = editName.text.trim()
+    if (!name) { editError = MihomoI18n.t("profileNameRequired"); return }
+    var params = { id: editing.id, name: name }
+    if (editing.source && editing.source.type === "remote") {
+      var url = editUrl.text.trim()
+      if (!url) { editError = MihomoI18n.t("profileUrlRequired"); return }
+      params.url = url
+      var ua = editUserAgent.text.trim()
+      params.user_agent = ua === "" ? null : ua
+      var rawInt = editInterval.text.trim()
+      if (rawInt === "") {
+        params.interval_hours = null
+      } else {
+        var parsed = parseInt(rawInt, 10)
+        if (isNaN(parsed) || parsed < 1 || String(parsed) !== rawInt) {
+          editError = MihomoI18n.t("profileIntervalInvalid")
+          return
+        }
+        params.interval_hours = parsed
+      }
+    }
+    savingMeta = true
+    editError = ""
+    svc.request("profiles.edit", params, function(r, err) {
+      root.savingMeta = false
+      if (err) { root.editError = err.message; return }
+      editDialog.close()
+      root.editing = null
+      root.panel.notify(MihomoI18n.t("profileMetaSaved"))
+      root.reload()
+    })
   }
   function add() {
     var src = urlField.text.trim()
@@ -157,6 +216,55 @@ Item {
     onRejected: root.panel.forceKeys()
   }
 
+  ProxyDialog {
+    id: editDialog
+    objectName: "profileEditDialog"
+    title: MihomoI18n.t("profileEditTitle")
+    busy: root.savingMeta
+    onConfirmRequested: root.saveEditMeta()
+    onClosed: { root.editing = null; root.editError = ""; root.panel.forceKeys() }
+    Column {
+      width: parent.width
+      spacing: Style.space(4)
+      Txt { text: MihomoI18n.t("profileFieldName"); dim: true; font.pixelSize: Style.font.bodySmall }
+      Field { id: editName; objectName: "profileEditName"; width: parent.width; onAccepted: root.saveEditMeta(); onEscaped: editDialog.close() }
+    }
+    Column {
+      visible: !!root.editing && root.editing.source && root.editing.source.type === "remote"
+      width: parent.width
+      spacing: Style.space(4)
+      Txt { text: MihomoI18n.t("profileFieldUrl"); dim: true; font.pixelSize: Style.font.bodySmall }
+      Field { id: editUrl; objectName: "profileEditUrl"; width: parent.width; placeholder: "https://..."; onAccepted: root.saveEditMeta(); onEscaped: editDialog.close() }
+    }
+    Column {
+      visible: !!root.editing && root.editing.source && root.editing.source.type === "remote"
+      width: parent.width
+      spacing: Style.space(4)
+      Txt { text: MihomoI18n.t("profileFieldUserAgent"); dim: true; font.pixelSize: Style.font.bodySmall }
+      Field { id: editUserAgent; objectName: "profileEditUa"; width: parent.width; placeholder: MihomoI18n.t("profileFieldDefault"); onAccepted: root.saveEditMeta(); onEscaped: editDialog.close() }
+    }
+    Column {
+      visible: !!root.editing && root.editing.source && root.editing.source.type === "remote"
+      width: parent.width
+      spacing: Style.space(4)
+      Txt { text: MihomoI18n.t("profileFieldInterval"); dim: true; font.pixelSize: Style.font.bodySmall }
+      Field { id: editInterval; objectName: "profileEditInterval"; width: Style.space(140); placeholder: MihomoI18n.t("profileFieldDefault"); onAccepted: root.saveEditMeta(); onEscaped: editDialog.close() }
+    }
+    Txt {
+      visible: root.editError !== ""
+      width: parent.width
+      text: root.editError
+      color: root.svc.red
+      font.pixelSize: Style.font.bodySmall
+      wrapMode: Text.Wrap
+    }
+    Row {
+      spacing: Style.space(8)
+      Btn { text: MihomoI18n.t("cancel"); enabled: !root.savingMeta; onClicked: editDialog.close() }
+      Btn { objectName: "profileEditSave"; primary: true; text: MihomoI18n.t("save"); busy: root.savingMeta; enabled: !root.savingMeta; onClicked: root.saveEditMeta() }
+    }
+  }
+
   Connections {
     target: root.svc
     function onProfileSaved(info) { root.reload() }
@@ -167,11 +275,12 @@ Item {
     list.positionViewAtIndex(cursor, ListView.Contain)
   }
   function activate() { if (items[cursor] && !items[cursor].draft) use(items[cursor]) }
-  function remove() { if (items[cursor] && items[cursor].id !== current) del(items[cursor]) }
+  function remove() { if (items[cursor] && items[cursor].id !== current) requestDelete(items[cursor]) }
   function textKey(t) {
     if (t === "u" && items[cursor] && items[cursor].source.type === "remote") update(items[cursor])
     else if (t === "a" || t === "/") urlField.input.forceActiveFocus()
     else if (t === "e" && items[cursor]) editOverrides(items[cursor])
+    else if (t === "r" && items[cursor]) openEditMeta(items[cursor])
     else if (t === "n") newFile()
     else if (t === "o" && items[cursor] && items[cursor].source.type === "local") editFile(items[cursor])
   }
@@ -267,6 +376,7 @@ Item {
         Btn { visible: !isCurrent && !modelData.draft; text: MihomoI18n.t("use"); onClicked: root.use(modelData) }
         Btn { visible: modelData.source.type === "local"; ghost: true; icon: Icons.file; tooltip: MihomoI18n.t("hintProfileFile"); onClicked: root.editFile(modelData) }
         Btn { visible: modelData.source.type === "remote"; ghost: true; icon: Icons.refresh; tooltip: MihomoI18n.t("hintProfileUpdate"); busy: !!root.busy[modelData.id]; onClicked: root.update(modelData) }
+        Btn { objectName: "profileEditMetaBtn" + index; ghost: true; icon: Icons.settings; tooltip: MihomoI18n.t("hintProfileEditMeta"); onClicked: root.openEditMeta(modelData) }
         Btn { ghost: true; icon: Icons.edit; tooltip: MihomoI18n.t("hintProfileOverrides"); onClicked: root.editOverrides(modelData) }
         Btn {
           id: downloadBtn
@@ -280,7 +390,16 @@ Item {
             exportMenu.popup(downloadBtn, Qt.point(downloadBtn.width - exportMenu.width, downloadBtn.height + Style.space(4)))
           }
         }
-        Btn { enabled: !isCurrent; disabledTooltip: MihomoI18n.t("hintActiveProfileDelete"); ghost: true; icon: Icons.remove; tooltip: MihomoI18n.t("hintProfileDelete"); onClicked: root.del(modelData) }
+        Btn {
+          objectName: "profileDeleteBtn" + index
+          enabled: !isCurrent
+          disabledTooltip: MihomoI18n.t("hintActiveProfileDelete")
+          ghost: root.confirmDeleteId !== modelData.id
+          icon: Icons.remove
+          text: root.confirmDeleteId === modelData.id ? MihomoI18n.t("confirmAction") : ""
+          tooltip: root.confirmDeleteId === modelData.id ? MihomoI18n.t("confirmDeleteHint") : MihomoI18n.t("hintProfileDelete")
+          onClicked: root.requestDelete(modelData)
+        }
       }
     }
     Txt { visible: root.items.length === 0; anchors.centerIn: parent; text: MihomoI18n.t("noProfiles"); dim: true }

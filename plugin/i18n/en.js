@@ -849,8 +849,10 @@ var strings = {
 
   logsTitle: "Logs", logsSubtitle: "Core log stream", lvlAll: "All", lvlWarn: "Warnings", lvlError: "Errors",
   noLogs: "Nothing yet",
-  lvlWarnShort: "Warnings", logsClear: "Clear", logsFollowing: "following tail", logsFollow: "jump to latest",
-  logsShortcuts: "/ filter   f follow   c clear", logsWaiting: "Waiting for core messages…",
+  lvlWarnShort: "Warnings", lvlInfoShort: "Info", lvlDebugShort: "Debug",
+  logsClear: "Clear", logsCopy: "Copy visible logs", logsCopied: "Copied %1 log line(s)",
+  logsFollowing: "following tail", logsFollow: "jump to latest",
+  logsShortcuts: "/ filter   f follow   y copy   c clear", logsWaiting: "Waiting for core messages…",
   logsNoMatches: "No messages match the filter", logsCoreStopped: "Core stopped — no new messages",
 
   settingsTitle: "Settings", settingsSubtitle: "Applied on top of any profile",
@@ -863,8 +865,9 @@ var strings = {
   rightClick: "Right click on the icon", rightClickHint: "Notifications always show by the icon",
   windowCompact: "Compact", windowNormal: "Normal", windowLarge: "Large",
   openFull: "Open in full", compactProxies: "PROXIES",
-  titleSearch: "Search sections, hosts, connections, rules", titleSearchEmpty: "Nothing found",
+  titleSearch: "Search sections, hosts, connections, rules, proxies, sites  (Ctrl+K)", titleSearchEmpty: "Nothing found",
   searchPage: "section", searchHost: "host", searchConn: "connection", searchRule: "rule",
+  searchGroup: "group", searchProxy: "node", searchSite: "site",
   footerPick: "Select", footerSection: "Section", footerSearch: "Search", footerOpen: "Open", footerClose: "Close",
   settingsSaved: "Settings saved and applied",
   // Site checks
@@ -895,6 +898,88 @@ var strings = {
   compareRepeats: "Attempts per address",
   compareResultLegend: "Median latency / failed requests (%)",
   compareUseOrder: "Use this order in draft",
+
+  // DNS cache flush
+  dnsCache: "Cache",
+  dnsCacheHint: "Clear cached DNS responses, or flush the Fake-IP address pool if apps hold stale 198.18.x.x mappings.",
+  dnsFlush: "Flush DNS cache",
+  dnsFlushFakeIp: "Flush Fake-IP",
+  dnsFlushFakeIpHint: "Drops Fake-IP mappings; open apps may need to reconnect",
+  dnsCacheFlushed: "DNS cache flushed",
+  dnsFakeIpFlushed: "Fake-IP cache flushed",
+
+  // Runtime proxy providers
+  providerSummary: "%1 · %2 nodes (%3 ok, %4 failed)",
+  providerRefresh: "Refresh provider",
+  providerHealthcheck: "Healthcheck",
+  providerRefreshed: "Provider updated",
+  providerChecked: "Healthcheck finished",
+
+  // Subscription quota & expiry notices
+  nSubExhausted: "Subscription %1 traffic exhausted",
+  nSubQuota: "Subscription %1 traffic is running low",
+  nSubQuotaBody: "Used %1 of %2 (%3%).",
+  nSubExpired: "Subscription %1 expired",
+  nSubExpiry: "Subscription %1 expires soon",
+  nSubExpiredBody: "Renew the subscription or switch to another profile.",
+  nSubExpiryBody: "Expires in %1 day(s).",
+
+  // Profile metadata edit & safe actions
+  save: "Save",
+  clear: "Clear",
+  pause: "Pause",
+  resume: "Resume",
+  pausedTag: "paused",
+  confirmAction: "Confirm?",
+  confirmDeleteHint: "Click again to delete",
+  hintProfileEditMeta: "Edit profile settings",
+  profileEditTitle: "Edit profile",
+  profileFieldName: "Name",
+  profileFieldUrl: "Subscription URL",
+  profileFieldUserAgent: "User-Agent",
+  profileFieldInterval: "Refresh interval (hours)",
+  profileFieldDefault: "default",
+  profileNameRequired: "Profile name cannot be empty",
+  profileUrlRequired: "Subscription URL cannot be empty",
+  profileIntervalInvalid: "Enter a positive whole number of hours",
+  profileMetaSaved: "Profile settings saved",
+
+  // Sites routing & Exit IP
+  siteRoute: "Route this site",
+  exitIpCheck: "Exit IP",
+  exitIpHint: "Check outbound IP through the core's mixed port",
+
+  // Core lifecycle & config snapshots
+  coreStart: "Start",
+  coreRestart: "Restart",
+  coreStop: "Stop",
+  coreStarted: "Core started",
+  coreRestarted: "Core restarted",
+  snapshotsTitle: "Config snapshots",
+  snapshotsHint: "Previous validated runtime configs kept automatically before each apply.",
+  snapshotsEmpty: "No saved snapshots yet",
+  snapshotsRestore: "Restore",
+  snapshotsRestored: "Restored snapshot %1",
+
+  // Problems & Connections
+  problemsClearHint: "Remove all recorded problems (click twice)",
+  problemsCleared: "Removed %1 problem(s)",
+  closeFiltered: "Close %1",
+
+  // Route explain
+  explainBtn: "Explain",
+  explainPlaceholder: "host, URL or IP (e.g. claude.ai:443)",
+  explainModeNote: "mode: %1 (rules apply in rule mode)",
+  explainNoMatch: "no deterministic match (%1 rules)",
+  explainUnknownBefore: "%1 rule-set/geo rule(s) earlier could match",
+
+  // Backup UX & version skew
+  backupIncludeProfiles: "Include profiles and subscription links",
+  backupIncludeProfilesHint: "Turn off to export only settings, automation, sites and rules without private tokens",
+  backupBrowse: "Choose backup file to import",
+  backupSaveAs: "Export backup to a chosen file…",
+  backupLocalPath: "Choose a local file path",
+  versionSkewBanner: "Plugin version %1 differs from running daemon %2. Restart omarchy-mihomod or update the installation.",
 
   never: "never", justNow: "just now", minAgo: "%1 min ago", hAgo: "%1 h ago", dAgo: "%1 d ago",
   unitB: "B", unitKB: "KB", unitMB: "MB", unitGB: "GB", unitTB: "TB", perSec: "/s"

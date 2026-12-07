@@ -259,6 +259,65 @@ impl Manager {
 
     // ------------------------------------------------------------ profiles
 
+    pub async fn profiles_snapshot(&self) -> Vec<Profile> {
+        self.inner.lock().await.store.index.items.clone()
+    }
+
+    /// Rename a profile or update a remote subscription's URL, user-agent, or
+    /// refresh interval without deleting it or discarding its overrides.
+    pub async fn edit_profile(
+        &self,
+        state: &State,
+        id: &str,
+        name: Option<String>,
+        url: Option<String>,
+        user_agent: Option<Option<String>>,
+        interval_hours: Option<Option<u32>>,
+    ) -> Result<Value, RpcError> {
+        let mut inner = self.inner.lock().await;
+        let is_current = inner.store.index.current.as_deref() == Some(id);
+        let p = inner.store.get_mut(id).map_err(cfg_err)?;
+        if let Some(raw_name) = name {
+            let trimmed = raw_name.trim();
+            if trimmed.is_empty() {
+                return Err(RpcError::new(ErrorCode::BadRequest, "profile name cannot be empty"));
+            }
+            p.name = trimmed.to_owned();
+        }
+        if url.is_some() || user_agent.is_some() || interval_hours.is_some() {
+            match &mut p.source {
+                Source::Remote { url: cur_url, user_agent: cur_ua } => {
+                    if let Some(new_url) = url {
+                        let trimmed = new_url.trim();
+                        if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+                            return Err(RpcError::new(ErrorCode::BadRequest, "subscription URL must start with http:// or https://"));
+                        }
+                        if *cur_url != trimmed {
+                            *cur_url = trimmed.to_owned();
+                            p.etag = None;
+                        }
+                    }
+                    if let Some(new_ua) = user_agent {
+                        *cur_ua = new_ua.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+                    }
+                    if let Some(new_interval) = interval_hours {
+                        p.interval_hours = new_interval;
+                    }
+                }
+                Source::Local => {
+                    return Err(RpcError::new(ErrorCode::BadRequest, "only subscription profiles have URL, user-agent, or update interval"));
+                }
+            }
+        }
+        let updated = p.clone();
+        inner.store.save().map_err(cfg_err)?;
+        if is_current {
+            inner.status.profile = Some(ProfileRef { id: updated.id.clone(), name: updated.name.clone() });
+            state.set_config_status(inner.status.clone());
+        }
+        serde_json::to_value(updated).map_err(internal)
+    }
+
     pub async fn list(&self) -> Value {
         let inner = self.inner.lock().await;
         // `root` lets clients open profile and override files in an editor.
@@ -493,7 +552,13 @@ impl Manager {
             let old_text = inner.store.text(&p.id).ok();
             let old_meta = inner.store.get(&p.id).ok().cloned();
             let outcome = match fetched {
-                Ok(Fetched::NotModified) => Ok("unchanged"),
+                Ok(Fetched::NotModified { usage, interval_hours }) => {
+                    if let Ok(e) = inner.store.get_mut(&p.id) {
+                        e.usage = usage.or(e.usage);
+                        e.interval_hours = interval_hours.or(e.interval_hours);
+                    }
+                    Ok("unchanged")
+                }
                 Ok(Fetched::New(dl)) => inner.store.write_text(&p.id, &dl.body).map(|_| {
                     if let Ok(e) = inner.store.get_mut(&p.id) {
                         e.etag = dl.etag;
@@ -542,6 +607,7 @@ impl Manager {
             tracing::info!(profile = %result.name, outcome = result.outcome, "profile update");
             results.push(result);
         }
+        crate::notices::check_subscriptions(state).await;
         results
     }
 
@@ -888,6 +954,7 @@ pub async fn auto_update(state: Arc<State>) {
                 state.notify(&format!("subscription:{}", r.id), "subscription", "normal", serde_json::json!({ "id": r.id, "name": r.name, "error": e }));
             }
         }
+        crate::notices::check_subscriptions(&state).await;
         tokio::time::sleep(AUTO_UPDATE_EVERY).await;
     }
 }
@@ -1134,5 +1201,57 @@ mod tests {
         // select must restore previous active profile when mihomo -t rejects.
         assert!(state.config.select(&state, &b_id).await.is_err());
         assert_eq!(state.config.inner.lock().await.store.index.current.as_deref(), Some(a_id.as_str()));
+    }
+
+    #[tokio::test]
+    async fn edit_profile_updates_meta_clears_etag_and_rejects_local_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("data"));
+        paths.ensure().unwrap();
+        let state = State::new(
+            mihomo_api::Client::new(dir.path().join("core.sock")),
+            Manager::open(paths, None).unwrap(),
+            omm_problems::Collector::open(&dir.path().join("problems.db")).unwrap(),
+            crate::system_proxy::Manager::open(dir.path().join("proxy.json")).unwrap(),
+        );
+        let (local_id, remote_id) = {
+            let mut inner = state.config.inner.lock().await;
+            let lid = inner.store.create_draft("Local").unwrap().id;
+            inner.store.get_mut(&lid).unwrap().draft = false;
+            inner.store.select(&lid).unwrap();
+            let rid = "sub1".to_owned();
+            inner.store.index.items.push(profiles::Profile {
+                id: rid.clone(),
+                name: "Sub".into(),
+                source: profiles::Source::Remote { url: "https://old.example/sub".into(), user_agent: Some("old-ua".into()) },
+                updated: Some(100),
+                interval_hours: Some(12),
+                usage: None,
+                etag: Some("\"v1\"".into()),
+                last_error: None,
+                draft: false,
+            });
+            inner.store.save().unwrap();
+            (lid, rid)
+        };
+
+        // Local profile: rename works and updates active status; URL edit is rejected.
+        state.config.edit_profile(&state, &local_id, Some("Renamed Local".into()), None, None, None).await.unwrap();
+        assert_eq!(state.status().config.profile.as_ref().map(|p| p.name.as_str()), Some("Renamed Local"));
+        let err = state.config.edit_profile(&state, &local_id, None, Some("https://bad.example".into()), None, None).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadRequest);
+
+        // Remote profile: URL change clears etag, explicit None clears user_agent and interval_hours.
+        state.config.edit_profile(&state, &remote_id, Some("New Sub".into()), Some("https://new.example/sub".into()), Some(None), Some(None)).await.unwrap();
+        let snap = state.config.profiles_snapshot().await;
+        let sub = snap.into_iter().find(|p| p.id == remote_id).unwrap();
+        assert_eq!(sub.name, "New Sub");
+        assert_eq!(sub.etag, None);
+        assert_eq!(sub.interval_hours, None);
+        assert_eq!(sub.source, profiles::Source::Remote { url: "https://new.example/sub".into(), user_agent: None });
+
+        // Empty name rejected.
+        let err = state.config.edit_profile(&state, &remote_id, Some("   ".into()), None, None, None).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadRequest);
     }
 }

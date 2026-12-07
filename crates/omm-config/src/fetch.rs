@@ -23,7 +23,10 @@ pub struct Request<'a> {
 
 #[derive(Debug)]
 pub enum Fetched {
-    NotModified,
+    NotModified {
+        usage: Option<Usage>,
+        interval_hours: Option<u32>,
+    },
     New(Download),
 }
 
@@ -67,7 +70,11 @@ async fn get(req: &Request<'_>, proxy: Option<&str>) -> Result<Fetched, String> 
     }
     let resp = rb.send().await.map_err(|e| without_url(&e))?;
     if resp.status() == StatusCode::NOT_MODIFIED {
-        return Ok(Fetched::NotModified);
+        let headers = resp.headers();
+        return Ok(Fetched::NotModified {
+            usage: header(headers, "subscription-userinfo").and_then(|v| parse_userinfo(&v)),
+            interval_hours: header(headers, "profile-update-interval").and_then(|v| v.trim().parse().ok()),
+        });
     }
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));

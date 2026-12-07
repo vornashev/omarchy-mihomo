@@ -150,6 +150,15 @@ Rectangle {
       compare(SM.results("fi", pages, hosts, conns, rules)[0].label, "near.cc", "by chain")
       var many = ["a", "b", "c", "d"].map(function(h) { return conn(h + ".x", "", ["DIRECT"]) })
       compare(SM.results(".x", [], [], many, []).length, 3, "at most three hosts")
+
+      var proxies = [{ name: "PROXY", kind: "Selector", now: "Amsterdam-02", members: [{ name: "Amsterdam-02", delay: 42 }] }]
+      var sites = [{ id: "s1", name: "Claude", url: "https://claude.ai/" }]
+      var pr = SM.results("amster", [], [], [], [], 8, proxies, sites)
+      compare(pr.length, 1)
+      compare(pr[0].kind, "proxy")
+      var sr = SM.results("claude", [], [], [], [], 8, proxies, sites)
+      compare(sr.length, 1)
+      compare(sr[0].kind, "site")
     }
 
     function test_compact_shows_selector_groups_and_problems() {
@@ -180,8 +189,9 @@ Rectangle {
       titleBar.focusSearch()
       verify(titleBar.typing)
       keyClick("p"); keyClick("r"); keyClick("o")
-      compare(titleBar.results.length, 2, "the section and the rule to PROXY")
+      compare(titleBar.results.length, 3, "the section, the rule to PROXY, and the PROXY group")
       compare(titleBar.results[0].page, "proxies")
+      compare(titleBar.results[2].kind, "group")
       verify(findChild(titleBar, "titleResults").visible)
       keyClick(Qt.Key_Return)
       compare(panel.shown[0], "proxies")

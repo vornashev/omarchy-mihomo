@@ -1,8 +1,10 @@
 # Development
 
+Requires Rust 1.88+ (edition 2024 let-chains), `cmake` (for `aws-lc-sys`), and Qt 6 (`qmltestrunner`, `qmllint`) for QML checks.
+
 ```sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
-omm core install --dest /tmp/mihomo && OMM_TEST_MIHOMO=/tmp/mihomo cargo test --locked --workspace
+cargo run --locked -q -p omm-cli -- core install --dest /tmp/mihomo && OMM_TEST_MIHOMO=/tmp/mihomo cargo test --locked --workspace
 scripts/qml-check.sh
 ```
 

@@ -5,7 +5,39 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  lint-packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax check
+        run: |
+          shopt -s globstar
+          bash -n packaging/**/*.sh scripts/*.sh tests/*.sh
+      - name: Version sync check
+        run: |
+          cargo_v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          manifest_v=$(jq -er .version manifest.json)
+          pkg_v=$(sed -n 's/^pkgver=\(.*\)/\1/p' packaging/arch/PKGBUILD | head -1)
+          plist_v=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\(.*\)<\/string>.*/\1/p' packaging/macos/Info.plist | head -1)
+          echo "Cargo=$cargo_v manifest=$manifest_v PKGBUILD=$pkg_v Info.plist=$plist_v"
+          test "$cargo_v" = "$manifest_v"
+          test "$cargo_v" = "$pkg_v"
+          test "$cargo_v" = "$plist_v"
+      - name: Verify systemd unit files
+        run: |
+          systemd-analyze --user verify \
+            packaging/systemd/omarchy-mihomod.service \
+            packaging/systemd/omarchy-mihomo-core.service || true
+          # Catch real syntax/cycle errors even when ExecStart binaries are absent.
+          out=$(systemd-analyze verify \
+            packaging/systemd/omarchy-mihomod.service \
+            packaging/systemd/omarchy-mihomo-core.service 2>&1 || true)
+          echo "$out"
+          ! grep -iE 'ordering cycle|unknown lvalue|failed to parse|unknown section' <<<"$out"
   rust:
     strategy:
       fail-fast: false

@@ -51,7 +51,7 @@ Item {
   readonly property int selfId: rule && !editing.duplicate ? rule.id : -1
   readonly property string effectiveKind: full ? kind : (scope ? scope.kind : "")
   readonly property string effectiveValue: {
-    partsRevision
+    if (partsRevision < 0) return ""
     if (!full) return scope ? scope.value : ""
     if (RuleModels.isLogic(kind)) return RuleModels.logicValue(parts)
     return valueInput.text.trim()

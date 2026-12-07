@@ -70,5 +70,14 @@ Rectangle {
       compare(last().params, { name: "chatgpt.com", type: "A" })
       compare(findChild(page, "dnsAnswer").text, "104.18.32.47\n172.64.155.209")
     }
+    function test_flush_dns_and_fakeip() {
+      page.flushCache(true, false)
+      compare(last().method, "dns.flush")
+      compare(last().params, { dns: true, fakeip: false })
+      verify(panel.notification.length > 0)
+      page.flushCache(false, true)
+      compare(last().method, "dns.flush")
+      compare(last().params, { dns: false, fakeip: true })
+    }
   }
 }

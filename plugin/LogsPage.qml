@@ -9,7 +9,7 @@ Item {
   property var svc
   property var panel
 
-  property string level: "all"   // all | warning | error
+  property string level: "all"   // all | info | warning | error | debug
   property bool follow: true
   property string search: ""
   readonly property bool typing: filter.input.activeFocus
@@ -21,8 +21,22 @@ Item {
     return ms ? Qt.formatDateTime(new Date(ms), "hh:mm:ss") + " " : ""
   }
   function scrollToEnd() { if (follow) list.positionViewAtEnd() }
+  function copyVisible() {
+    if (shown.length === 0) return
+    clipboard.text = shown.map(function(l) { return timestamp(l.timestamp) + l.payload }).join("\n")
+    clipboard.selectAll(); clipboard.copy(); clipboard.deselect()
+    if (panel && panel.notify) panel.notify(MihomoI18n.t("logsCopied").arg(shown.length))
+  }
+  function move(dx, dy) {
+    if (dy === 0) return
+    var maxY = Math.max(0, list.contentHeight - list.height)
+    if (dy < 0) follow = false
+    list.contentY = Math.max(0, Math.min(maxY, list.contentY + dy * Style.space(48)))
+  }
 
   readonly property var shown: svc.logLines.filter(function(l) {
+    if (level === "debug" && l.type !== "debug") return false
+    if (level === "info" && l.type === "debug") return false
     if (level === "warning" && l.type !== "warning" && l.type !== "error" && l.type !== "fatal") return false
     if (level === "error" && l.type !== "error" && l.type !== "fatal") return false
     return search === "" || l.payload.toLowerCase().indexOf(search.toLowerCase()) !== -1
@@ -37,8 +51,11 @@ Item {
   function textKey(t) {
     if (t === "/") filter.input.forceActiveFocus()
     else if (t === "f") follow = !follow
+    else if (t === "y") copyVisible()
     else if (t === "c") svc.logLines = []
   }
+
+  TextEdit { id: clipboard; visible: false }
 
   Component.onCompleted: svc.want("logs", true)
   Component.onDestruction: svc.want("logs", false)
@@ -50,26 +67,32 @@ Item {
     width: parent.width
     spacing: Style.space(10)
     Column {
-      width: parent.width - seg.width - filter.width - clearBtn.width - Style.space(30)
+      width: Math.max(Style.space(80), parent.width - seg.width - filter.width - copyBtn.width - clearBtn.width - Style.space(40))
       spacing: Style.space(3)
       Txt { text: MihomoI18n.t("logsTitle"); bold: true; font.pixelSize: Style.font.heading }
-      Txt { text: MihomoI18n.t("logsSubtitle"); dim: true; font.pixelSize: Style.font.body }
+      Txt { width: parent.width; elide: Text.ElideRight; text: MihomoI18n.t("logsSubtitle"); dim: true; font.pixelSize: Style.font.body }
     }
     Seg {
       id: seg
       anchors.verticalCenter: parent.verticalCenter
       current: root.level
-      model: [{ key: "all", label: MihomoI18n.t("lvlAll") }, { key: "warning", label: MihomoI18n.t("lvlWarnShort") }, { key: "error", label: MihomoI18n.t("lvlError") }]
+      model: [
+        { key: "all", label: MihomoI18n.t("lvlAll") },
+        { key: "info", label: MihomoI18n.t("lvlInfoShort") },
+        { key: "warning", label: MihomoI18n.t("lvlWarnShort") },
+        { key: "error", label: MihomoI18n.t("lvlError") },
+        { key: "debug", label: MihomoI18n.t("lvlDebugShort") }
+      ]
       onPicked: function(k) { root.level = k }
     }
     Field {
       id: filter
-      width: Style.space(130)
+      width: Style.space(120)
       anchors.verticalCenter: parent.verticalCenter
       icon: Icons.search
       placeholder: MihomoI18n.t("filter")
       onTextChanged: root.search = text
-      onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
+      onEscaped: { text = ""; input.focus = false; if (root.panel) root.panel.forceKeys() }
       Component.onCompleted: takeFilter()
     }
     Connections {
@@ -77,6 +100,7 @@ Item {
       ignoreUnknownSignals: true
       function onLogFilterChanged() { root.takeFilter() }
     }
+    Btn { id: copyBtn; objectName: "copyLogs"; anchors.verticalCenter: parent.verticalCenter; ghost: true; icon: Icons.copy; tooltip: MihomoI18n.t("logsCopy"); keyHint: "y"; enabled: root.shown.length > 0; onClicked: root.copyVisible() }
     Btn { id: clearBtn; objectName: "clearLogs"; anchors.verticalCenter: parent.verticalCenter; ghost: true; icon: Icons.remove; tooltip: MihomoI18n.t("logsClear"); keyHint: "c"; onClicked: root.svc.logLines = [] }
   }
 

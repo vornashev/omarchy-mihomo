@@ -50,6 +50,7 @@ git_plugin=0
 [[ -d $plugin_dir/.git && ! -L $plugin_dir ]] && git_plugin=1
 core_bin="$HOME/.local/lib/omarchy-mihomo/mihomo"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-mihomo"
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-mihomo"
 
 marker="$(dirname "$core_bin")/native-release"
 release=0
@@ -132,8 +133,8 @@ if [[ $uninstall == 1 ]]; then
     rm -rf "$legacy_dir"
   fi
   if [[ $purge == 1 ]]; then
-    say "removing data in $data_dir"
-    rm -rf "$data_dir"
+    say "removing data in $data_dir and cache in $cache_dir"
+    rm -rf "$data_dir" "$cache_dir"
   else
     echo "data kept in $data_dir (profiles, rules, problems); --purge removes it"
   fi
@@ -198,7 +199,13 @@ if [[ $release != --release && ( ! -x $core_bin || $upgrade_core == 1 ) ]]; then
   fi
 fi
 
-if [[ $release != --release ]] && ! getcap "$core_bin" 2>/dev/null | grep -q cap_net_admin; then
+has_tun_caps() {
+  local caps
+  caps=$(getcap "$1" 2>/dev/null || true)
+  [[ $caps == *cap_net_admin* && $caps == *cap_net_raw* && $caps == *cap_net_bind_service* ]]
+}
+
+if [[ $release != --release ]] && ! has_tun_caps "$core_bin"; then
   if [[ $setcap == yes ]] || ask "TUN needs capabilities on $core_bin (sudo setcap). Grant now?"; then
     "$omm" core setcap
   else
@@ -262,9 +269,11 @@ if [[ $plugin == 1 ]] && command -v omarchy >/dev/null; then
   fi
   if ! grep -q "\"$plugin_id\"" "$shell_json" 2>/dev/null; then
     omarchy plugin enable "$plugin_id" --section right >/dev/null 2>&1 || warn "enable the widget with: omarchy plugin enable $plugin_id"
-  elif grep -q '"socketPath"' "$shell_json" 2>/dev/null; then
-    # A development socket override would point the widget at the wrong daemon.
-    omarchy bar set "$plugin_id" socketPath "" >/dev/null 2>&1 || true
+  elif command -v jq >/dev/null && [[ -f $shell_json ]]; then
+    custom_sock=$(jq -r --arg id "$plugin_id" '.. | objects | select(.id? == $id) | .socketPath? // empty' "$shell_json" 2>/dev/null | head -n1 || true)
+    if [[ -n $custom_sock ]]; then
+      warn "$plugin_id has custom socketPath ($custom_sock); clear it with: omarchy bar set $plugin_id socketPath \"\""
+    fi
   fi
 fi
 

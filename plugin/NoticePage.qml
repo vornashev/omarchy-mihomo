@@ -55,6 +55,8 @@ Item {
     case "strict_down": return { icon: Icons.lock, color: svc.red, title: MihomoI18n.t("nStrictTitle").arg(d.group), sub: svc.clock(notice.at) }
     case "strict_up": return { icon: Icons.lockOpen, color: svc.green, title: MihomoI18n.t("nStrictTitleUp").arg(d.group), sub: svc.clock(notice.at) }
     case "subscription": return { icon: Icons.profiles, color: svc.yellow, title: Notices.text(notice, MihomoI18n.t, svc.clock).title, sub: svc.clock(notice.at) }
+    case "subscription_quota": case "subscription_expiry":
+      return { icon: Icons.profiles, color: (d.exhausted || d.expired) ? svc.red : svc.yellow, title: Notices.text(notice, MihomoI18n.t, svc.clock).title, sub: svc.clock(notice.at) }
     case "orphans": return { icon: Icons.orphan, color: svc.yellow, title: Notices.text(notice, MihomoI18n.t, svc.clock).title, sub: d.profile || svc.clock(notice.at) }
     case "saved": return { icon: Icons.check, color: svc.green, title: MihomoI18n.t("nSaved"), sub: svc.clock(notice.at) }
     case "core_update": return { icon: Icons.down, color: Commons.Color.accent, title: Notices.text(notice, MihomoI18n.t, svc.clock).title, sub: svc.clock(notice.at) }
@@ -216,7 +218,7 @@ Item {
     }
 
     Txt {
-      visible: ["core_down", "core_up", "dead_group", "subscription", "orphans", "group_alive", "traffic_spike", "traffic_route", "core_update"].indexOf(root.kind) !== -1
+      visible: ["core_down", "core_up", "dead_group", "subscription", "subscription_quota", "subscription_expiry", "orphans", "group_alive", "traffic_spike", "traffic_route", "core_update"].indexOf(root.kind) !== -1
       width: parent.width
       wrapMode: Text.Wrap
       dim: true
@@ -292,6 +294,7 @@ Item {
           case "strict_down": return { text: MihomoI18n.t("nCheckNodes"), icon: Icons.refresh, run: function() { root.call("group.delay", { name: root.info.group }, function() { root.panel.notify(MihomoI18n.t("nCheckNodes") + " ✓") }) } }
           case "dead_group": return { text: MihomoI18n.t("afRecheck"), icon: Icons.refresh, run: function() { root.call("group.delay", { name: root.info.group }, function() { root.panel.notify(MihomoI18n.t("afRecheck") + " ✓") }) } }
           case "subscription": return { text: MihomoI18n.t("nRetry"), icon: Icons.refresh, run: function() { root.call("profiles.update", { id: root.info.id }, function(r) { if (r && r[0]) root.panel.notify(r[0].error || MihomoI18n.t("profileUpdated")) }) } }
+          case "subscription_quota": case "subscription_expiry": return { text: MihomoI18n.t("nOpenProfiles"), icon: Icons.profiles, run: function() { root.panel.showPage("profiles") } }
           case "orphans":
             var s = (root.info.rules || []).filter(function(r) { return r.suggest })
             if (!s.length) return { text: "", run: null }
@@ -324,6 +327,7 @@ Item {
           case "dead_group": case "group_alive": case "strict_down": case "strict_up": return { text: MihomoI18n.t("nOpenProxies"), icon: Icons.proxies, run: function() { root.panel.showPage("proxies") } }
           case "core_update": return { text: MihomoI18n.t("nOpenCoreSettings"), icon: Icons.settings, run: function() { root.panel.settingsTab = "core"; root.panel.showPage("settings") } }
           case "subscription": return { text: MihomoI18n.t("nOpenProfiles"), icon: Icons.profiles, run: function() { root.panel.showPage("profiles") } }
+          case "subscription_quota": case "subscription_expiry": return { text: MihomoI18n.t("nRetry"), icon: Icons.refresh, run: function() { root.call("profiles.update", { id: root.info.id, force: true }, function(r) { if (r && r[0]) root.panel.notify(r[0].error || MihomoI18n.t("profileUpdated")) }) } }
           case "orphans": case "saved": return { text: MihomoI18n.t("afToRules"), icon: Icons.rules, run: function() { root.panel.showPage("rules") } }
           case "traffic_route": return { text: MihomoI18n.t("nRuleForApp").arg(root.info.app), icon: Icons.ruleAdd, run: function() {
             root.panel.openRule({ from: "traffic", kind: "process-name", value: root.info.app, origin: { host: "", ip: "", process: root.info.app, process_path: "", port: "", network: "", route: "", rule: "" } })

@@ -1,5 +1,7 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import qs.Commons
 import "." as Mihomo
 
@@ -11,7 +13,10 @@ Item {
 
   property var s: null
   property bool saving: false
-  readonly property bool typing: portField.input.activeFocus || intervalField.input.activeFocus || automation.typing || core.typing || dnsPage.typing || backupPath.input.activeFocus
+  property bool includeProfiles: true
+  property bool confirmTrafficClear: false
+  property bool confirmBackupImport: false
+  readonly property bool typing: portField.input.activeFocus || intervalField.input.activeFocus || automation.typing || core.typing || dnsPage.typing || backupPath.input.activeFocus || backupSaveDialog.visible || backupOpenDialog.visible
 
   function reload() { svc.request("settings.get", null, function(r) { if (r) { s = r; portField.text = String(r["mixed-port"]); intervalField.text = String(r["update-interval-hours"]) } }) }
 
@@ -38,8 +43,18 @@ Item {
   }
 
   property string backupBusy: ""
+  function fileUrlToPath(fileUrl) {
+    var url = String(fileUrl || "")
+    var raw = ""
+    if (url.indexOf("file:///") === 0) raw = url.slice(7)
+    else if (url.indexOf("file://localhost/") === 0) raw = url.slice(16)
+    else return null
+    try { return decodeURIComponent(raw) } catch (e) { return null }
+  }
   function backup(method, params) {
     backupBusy = method === "backup.export" ? "export" : "import"
+    confirmBackupImport = false
+    backupImportTimer.stop()
     svc.request(method, params, function(r, err) {
       root.backupBusy = ""
       if (err) { root.panel.notify(err.message); return }
@@ -51,6 +66,68 @@ Item {
         root.reload()
       }
     }, true)
+  }
+  function requestBackupImport() {
+    var path = backupPath.text.trim()
+    if (!path || backupBusy !== "") return
+    if (!confirmBackupImport) {
+      confirmBackupImport = true
+      backupImportTimer.restart()
+      return
+    }
+    backup("backup.import", { path: path })
+  }
+  function requestTrafficClear() {
+    if (!traffic || traffic.rows <= 0) return
+    if (!confirmTrafficClear) {
+      confirmTrafficClear = true
+      trafficClearTimer.restart()
+      return
+    }
+    confirmTrafficClear = false
+    trafficClearTimer.stop()
+    svc.request("traffic.clear", null, function(r, err) {
+      if (r) root.traffic = r
+      root.panel.notify(err ? err.message : MihomoI18n.t("trafficCleared"))
+    })
+  }
+  Timer { id: backupImportTimer; interval: 4000; onTriggered: root.confirmBackupImport = false }
+  Timer { id: trafficClearTimer; interval: 4000; onTriggered: root.confirmTrafficClear = false }
+
+  FileDialog {
+    id: backupSaveDialog
+    objectName: "backupSaveDialog"
+    title: MihomoI18n.t("backupExport")
+    fileMode: FileDialog.SaveFile
+    options: FileDialog.DontUseNativeDialog
+    popupType: Popup.Item
+    nameFilters: ["JSON (*.json)"]
+    currentFolder: StandardPaths.writableLocation(StandardPaths.HomeLocation)
+    onAccepted: {
+      var p = root.fileUrlToPath(selectedFile)
+      if (!p) root.panel.notify(MihomoI18n.t("backupLocalPath"))
+      else root.backup("backup.export", { path: p, profiles: root.includeProfiles })
+      root.panel.forceKeys()
+    }
+    onRejected: root.panel.forceKeys()
+  }
+
+  FileDialog {
+    id: backupOpenDialog
+    objectName: "backupOpenDialog"
+    title: MihomoI18n.t("backupImport")
+    fileMode: FileDialog.OpenFile
+    options: FileDialog.DontUseNativeDialog
+    popupType: Popup.Item
+    nameFilters: ["JSON (*.json)"]
+    currentFolder: StandardPaths.writableLocation(StandardPaths.HomeLocation)
+    onAccepted: {
+      var p = root.fileUrlToPath(selectedFile)
+      if (!p) root.panel.notify(MihomoI18n.t("backupLocalPath"))
+      else { backupPath.text = p; root.confirmBackupImport = false }
+      root.panel.forceKeys()
+    }
+    onRejected: root.panel.forceKeys()
   }
 
   property var traffic: null
@@ -148,6 +225,15 @@ Item {
       onActionClicked: root.svc.startDaemon()
     }
 
+    Banner {
+      objectName: "versionSkewBanner"
+      width: parent.width
+      visible: !!root.svc && !!root.svc.versionSkew && !(root.svc.releaseAction === "update" && !!root.svc.needsRelease)
+      tone: "warn"
+      toneColor: root.svc.yellow
+      text: MihomoI18n.t("versionSkewBanner").arg(root.svc && root.svc.pluginVersion ? root.svc.pluginVersion : "").arg(root.svc && root.svc.daemonVersion ? root.svc.daemonVersion : "")
+    }
+
     IssueList { width: parent.width; svc: root.svc; only: ["other_core", "core_no_caps", "tun_failed", "core_stopped"] }
 
     // Which window each mouse button opens on the bar icon.
@@ -223,11 +309,12 @@ Item {
       }
       Btn {
         id: trafficClear
-        ghost: true
+        objectName: "trafficClearBtn"
+        ghost: !root.confirmTrafficClear
         anchors.verticalCenter: parent.verticalCenter
-        text: MihomoI18n.t("trafficClear")
+        text: root.confirmTrafficClear ? MihomoI18n.t("confirmAction") : MihomoI18n.t("trafficClear")
         enabled: root.traffic !== null && root.traffic.rows > 0
-        onClicked: root.svc.request("traffic.clear", null, function(r, err) { if (r) root.traffic = r; root.panel.notify(err ? err.message : MihomoI18n.t("trafficCleared")) })
+        onClicked: root.requestTrafficClear()
       }
       Item { width: Style.space(12); height: 1 }
       Mihomo.Switch {
@@ -275,13 +362,60 @@ Item {
     // One file for another machine or a reinstall.
     Column {
       width: parent.width
-      spacing: Style.space(6)
+      spacing: Style.space(8)
       Txt { text: MihomoI18n.t("backupTitle") }
       Txt { width: parent.width; text: MihomoI18n.t("backupHint"); dim: true; font.pixelSize: Style.font.bodySmall; wrapMode: Text.Wrap }
       Row {
         width: parent.width
+        Column {
+          width: parent.width - backupProfilesSwitch.width
+          spacing: Style.space(2)
+          Txt { text: MihomoI18n.t("backupIncludeProfiles"); font.pixelSize: Style.font.body }
+          Txt { width: parent.width - Style.space(12); text: MihomoI18n.t("backupIncludeProfilesHint"); dim: true; font.pixelSize: Style.font.bodySmall; wrapMode: Text.Wrap }
+        }
+        Mihomo.Switch {
+          id: backupProfilesSwitch
+          objectName: "backupProfilesSwitch"
+          anchors.verticalCenter: parent.verticalCenter
+          checked: root.includeProfiles
+          onToggled: root.includeProfiles = !root.includeProfiles
+        }
+      }
+      Row {
+        width: parent.width
         spacing: Style.space(8)
-        Field { id: backupPath; objectName: "backupPath"; width: parent.width - exportBtn.width - importBtn.width - Style.space(16); placeholder: MihomoI18n.t("backupPathHint"); onEscaped: { input.focus = false; root.panel.forceKeys() } }
+        Field {
+          id: backupPath
+          objectName: "backupPath"
+          width: Math.max(Style.space(120), parent.width - browseBtn.width - saveAsBtn.width - exportBtn.width - importBtn.width - parent.spacing * 4)
+          placeholder: MihomoI18n.t("backupPathHint")
+          onTextChanged: root.confirmBackupImport = false
+          onEscaped: { input.focus = false; root.panel.forceKeys() }
+        }
+        Btn {
+          id: browseBtn
+          objectName: "backupBrowse"
+          ghost: true
+          icon: Icons.file
+          tooltip: MihomoI18n.t("backupBrowse")
+          enabled: root.backupBusy === ""
+          onClicked: backupOpenDialog.open()
+        }
+        Btn {
+          id: saveAsBtn
+          objectName: "backupSaveAs"
+          ghost: true
+          icon: Icons.disk
+          tooltip: MihomoI18n.t("backupSaveAs")
+          enabled: root.backupBusy === ""
+          onClicked: {
+            var d = new Date()
+            var stamp = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
+            var folder = String(backupSaveDialog.currentFolder || StandardPaths.writableLocation(StandardPaths.HomeLocation)).replace(/\/$/, "")
+            backupSaveDialog.selectedFile = folder + "/omarchy-mihomo-" + stamp + ".json"
+            backupSaveDialog.open()
+          }
+        }
         Btn {
           id: exportBtn
           objectName: "backupExport"
@@ -289,16 +423,17 @@ Item {
           text: MihomoI18n.t("backupExport")
           busy: root.backupBusy === "export"
           enabled: root.backupBusy === ""
-          onClicked: root.backup("backup.export", { path: backupPath.text.trim() || null, profiles: true })
+          onClicked: root.backup("backup.export", { path: backupPath.text.trim() || null, profiles: root.includeProfiles })
         }
         Btn {
           id: importBtn
           objectName: "backupImport"
+          primary: root.confirmBackupImport
           icon: Icons.up
-          text: MihomoI18n.t("backupImport")
+          text: root.confirmBackupImport ? MihomoI18n.t("confirmAction") : MihomoI18n.t("backupImport")
           busy: root.backupBusy === "import"
           enabled: root.backupBusy === "" && backupPath.text.trim() !== ""
-          onClicked: root.backup("backup.import", { path: backupPath.text.trim() })
+          onClicked: root.requestBackupImport()
         }
       }
     }

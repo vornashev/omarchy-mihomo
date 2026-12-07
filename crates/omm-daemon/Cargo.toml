@@ -3,6 +3,7 @@ name = "omm-daemon"
 description = "omarchy-mihomo daemon: supervises mihomo and serves the shell plugin"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [[bin]]

@@ -80,6 +80,33 @@ pub async fn rpc(state: &Arc<State>, method: &str, params: Value) -> Result<Valu
                     Ok(())
                 })
                 .await?;
+            // Drop cached answers so the new per-site policy takes effect immediately.
+            let _ = state.core.flush_dns().await;
+        }
+        "dns.flush" => {
+            #[derive(Deserialize, Default)]
+            #[serde(default)]
+            struct P {
+                dns: Option<bool>,
+                fakeip: Option<bool>,
+            }
+            let p: P = if params.is_null() { P::default() } else { serde_json::from_value(params).map_err(bad)? };
+            let want_dns = p.dns.unwrap_or(true);
+            let want_fakeip = p.fakeip.unwrap_or(false);
+            if !want_dns && !want_fakeip {
+                return Err(RpcError::new(ErrorCode::BadRequest, "select dns and/or fakeip to flush"));
+            }
+            let mut flushed_dns = false;
+            let mut flushed_fakeip = false;
+            if want_dns {
+                state.core.flush_dns().await.map_err(crate::methods::core_err)?;
+                flushed_dns = true;
+            }
+            if want_fakeip {
+                state.core.flush_fakeip().await.map_err(crate::methods::core_err)?;
+                flushed_fakeip = true;
+            }
+            return Ok(json!({ "dns": flushed_dns, "fakeip": flushed_fakeip }));
         }
         "dns.query" => {
             #[derive(Deserialize)]
@@ -90,7 +117,7 @@ pub async fn rpc(state: &Arc<State>, method: &str, params: Value) -> Result<Valu
             }
             let p: P = serde_json::from_value(params).map_err(bad)?;
             let qtype = p.qtype.unwrap_or_else(|| "A".into());
-            return state.core.dns_query(p.name.trim(), &qtype).await.map_err(|e| RpcError::new(ErrorCode::Core, e.to_string()));
+            return state.core.dns_query(p.name.trim(), &qtype).await.map_err(crate::methods::core_err);
         }
         _ => return Err(RpcError::new(ErrorCode::UnknownMethod, method.to_owned())),
     }

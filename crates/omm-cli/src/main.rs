@@ -65,6 +65,27 @@ enum Cmd {
     /// Your own routing rules (above the profile's).
     #[command(subcommand)]
     Rules(RulesCmd),
+    /// DNS cache flush and lookup via mihomo.
+    #[command(subcommand)]
+    Dns(DnsCmd),
+    /// Inspect and refresh runtime proxy providers.
+    #[command(subcommand)]
+    Providers(ProvidersCmd),
+    /// Explain which merged runtime rule matches a host, IP, port, or process.
+    Explain {
+        host: String,
+        #[arg(long)]
+        ip: Option<String>,
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        process: Option<String>,
+        /// tcp or udp.
+        #[arg(long)]
+        network: Option<String>,
+    },
+    /// Show the current outbound exit IP through the core's mixed port.
+    ExitIp,
     /// Rebuild the runtime config and hot-reload the core.
     Apply,
     /// Restore a previous runtime config (the latest by default).
@@ -168,6 +189,25 @@ enum ProfileCmd {
     },
     /// Open a local profile's file in $VISUAL/$EDITOR.
     Edit { profile: String },
+    /// Rename a profile or edit a subscription's URL, user-agent, or refresh interval.
+    EditMeta {
+        profile: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long, conflicts_with = "clear_user_agent")]
+        user_agent: Option<String>,
+        /// Remove the custom User-Agent override.
+        #[arg(long)]
+        clear_user_agent: bool,
+        /// Auto-refresh interval in hours.
+        #[arg(long, conflicts_with = "clear_interval")]
+        interval: Option<u32>,
+        /// Remove the custom refresh interval.
+        #[arg(long)]
+        clear_interval: bool,
+    },
     /// Refresh one profile, or all remote ones.
     Update {
         profile: Option<String>,
@@ -276,6 +316,36 @@ enum RulesCmd {
     },
     /// Undo every change after journal entry <to> (0 = undo all).
     Rollback { to: i64 },
+}
+
+#[derive(Debug, Subcommand)]
+enum DnsCmd {
+    /// Flush the core's DNS cache (and optionally Fake-IP pool).
+    Flush {
+        /// Also flush the Fake-IP mapping cache.
+        #[arg(long)]
+        fakeip: bool,
+        /// Skip flushing the regular DNS cache (use with --fakeip).
+        #[arg(long)]
+        no_dns: bool,
+    },
+    /// Resolve a name through mihomo's DNS stack.
+    Query {
+        name: String,
+        /// DNS record type (A, AAAA, TXT, CNAME, ...).
+        #[arg(long = "type", default_value = "A")]
+        qtype: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProvidersCmd {
+    /// List runtime proxy providers (default).
+    List,
+    /// Download the latest nodes for a proxy provider.
+    Refresh { name: String },
+    /// Run a health check on a proxy provider.
+    Check { name: String },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -443,6 +513,124 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Profile(cmd) => profile(&mut conn, cmd, json)?,
         Cmd::Problems(cmd) => problems(&mut conn, cmd, json)?,
         Cmd::Rules(cmd) => rules(&mut conn, cmd, json)?,
+        Cmd::Dns(cmd) => match cmd {
+            DnsCmd::Flush { fakeip, no_dns } => {
+                let r: Value = conn.call("dns.flush", json!({ "dns": !no_dns, "fakeip": fakeip }))?;
+                if json {
+                    return print_json(&r);
+                }
+                let mut what = Vec::new();
+                if r["dns"] == true {
+                    what.push("DNS cache");
+                }
+                if r["fakeip"] == true {
+                    what.push("Fake-IP cache");
+                }
+                println!("flushed {}", what.join(" and "));
+            }
+            DnsCmd::Query { name, qtype } => {
+                let r: Value = conn.call("dns.query", json!({ "name": name, "type": qtype }))?;
+                if json {
+                    return print_json(&r);
+                }
+                let answers = r["Answer"].as_array().cloned().unwrap_or_default();
+                if answers.is_empty() {
+                    println!("no answers (status {})", r["Status"]);
+                } else {
+                    for a in answers {
+                        println!("{:<32} TTL {:<6} {}", a["name"].as_str().unwrap_or(&name), a["TTL"], a["data"].as_str().unwrap_or(""));
+                    }
+                }
+            }
+        },
+        Cmd::Providers(cmd) => match cmd {
+            ProvidersCmd::List => {
+                let r: Value = conn.call("proxy_providers.list", Value::Null)?;
+                if json {
+                    return print_json(&r);
+                }
+                let items = r["items"].as_array().cloned().unwrap_or_default();
+                if items.is_empty() {
+                    println!("no runtime proxy providers");
+                }
+                for p in items {
+                    let mut line = format!(
+                        "{:<24} {:<6} {} nodes ({} ok, {} failed)",
+                        p["name"].as_str().unwrap_or("?"),
+                        p["vehicle"].as_str().unwrap_or("?"),
+                        p["count"],
+                        p["alive"],
+                        p["failed"]
+                    );
+                    if let Some(u) = p.get("usage").filter(|u| !u.is_null()) {
+                        line += &fmt_usage(u);
+                    }
+                    println!("{line}");
+                }
+            }
+            ProvidersCmd::Refresh { name } => {
+                let r: Value = conn.call("proxy_providers.refresh", json!({ "name": name }))?;
+                if json {
+                    return print_json(&r);
+                }
+                println!("refreshed {name}");
+            }
+            ProvidersCmd::Check { name } => {
+                let r: Value = conn.call("proxy_providers.healthcheck", json!({ "name": name }))?;
+                if json {
+                    return print_json(&r);
+                }
+                println!("checked {name}");
+            }
+        },
+        Cmd::Explain { host, ip, port, process, network } => {
+            let r: Value = conn.call("rules.explain", json!({ "host": host, "ip": ip, "port": port, "process": process, "network": network }))?;
+            if json {
+                return print_json(&r);
+            }
+            let mode = r["mode"].as_str().unwrap_or("rule");
+            if mode != "rule" {
+                println!("note: core mode is {mode} (rules below apply in rule mode)");
+            }
+            let unknown = r["unknown_before"].as_array().map(Vec::len).unwrap_or(0);
+            if let Some(m) = r.get("matched").filter(|m| !m.is_null()) {
+                println!("#{}  {}  →  {}", m["index"], m["line"].as_str().unwrap_or(""), m["target"].as_str().unwrap_or(""));
+            } else {
+                println!("no deterministic match ({} rules checked)", r["total_rules"]);
+            }
+            if unknown > 0 {
+                println!("warning: {unknown} rule-set/geo rule(s) appear earlier and could match at runtime:");
+                for u in r["unknown_before"].as_array().into_iter().flatten().take(8) {
+                    println!("  #{}  {}", u["index"], u["line"].as_str().unwrap_or(""));
+                }
+                if unknown > 8 {
+                    println!("  … and {} more", unknown - 8);
+                }
+            }
+        }
+        Cmd::ExitIp => {
+            let r: Value = conn.call("proxies.exit_ip", Value::Null)?;
+            if json {
+                return print_json(&r);
+            }
+            let mut parts = vec![r["ip"].as_str().unwrap_or("?").to_owned()];
+            if let Some(c) = r["country"].as_str() {
+                parts.push(c.to_owned());
+            }
+            if let Some(org) = r["org"].as_str() {
+                let asn = r["asn"].as_u64().map(|a| format!("AS{a} ")).unwrap_or_default();
+                parts.push(format!("{asn}{org}"));
+            }
+            if let Some(ms) = r["delay"].as_u64() {
+                parts.push(format!("{ms} ms"));
+            }
+            println!("{}", parts.join(" · "));
+            let chain: Vec<_> = r["chain"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if !chain.is_empty() {
+                let rule = r["rule"].as_str().map(|x| format!(" ({x})")).unwrap_or_default();
+                println!("via {}{rule}", chain.join(" → "));
+            }
+        }
         Cmd::Apply => {
             let r: Value = conn.call("config.apply", Value::Null)?;
             if json {
@@ -558,8 +746,7 @@ fn profile(conn: &mut Conn, cmd: ProfileCmd, json: bool) -> Result<()> {
                 let kind = p["source"]["type"].as_str().unwrap_or("?");
                 let mut line = format!("{cur} {:<10} {:<24} {:<7} updated {}", p["id"].as_str().unwrap_or(""), p["name"].as_str().unwrap_or(""), kind, ago(p["updated"].as_u64()));
                 if let Some(u) = p.get("usage").filter(|u| !u.is_null()) {
-                    let used = u["upload"].as_u64().unwrap_or(0) + u["download"].as_u64().unwrap_or(0);
-                    line += &format!(" · {} / {}", bytes(used), bytes(u["total"].as_u64().unwrap_or(0)));
+                    line += &fmt_usage(u);
                 }
                 if p["draft"] == true {
                     line += " · draft: paste a config and save";
@@ -595,6 +782,35 @@ fn profile(conn: &mut Conn, cmd: ProfileCmd, json: bool) -> Result<()> {
             }
             let root = list["root"].as_str().context("daemon sent no data root")?;
             edit(&format!("{root}/profiles/{id}.yaml"))?;
+        }
+        ProfileCmd::EditMeta { profile, name, url, user_agent, clear_user_agent, interval, clear_interval } => {
+            let id = resolve(conn, &profile)?;
+            let mut params = serde_json::Map::new();
+            params.insert("id".into(), json!(id));
+            if let Some(n) = name {
+                params.insert("name".into(), json!(n));
+            }
+            if let Some(u) = url {
+                params.insert("url".into(), json!(u));
+            }
+            if clear_user_agent {
+                params.insert("user_agent".into(), Value::Null);
+            } else if let Some(ua) = user_agent {
+                params.insert("user_agent".into(), json!(ua));
+            }
+            if clear_interval {
+                params.insert("interval_hours".into(), Value::Null);
+            } else if let Some(h) = interval {
+                params.insert("interval_hours".into(), json!(h));
+            }
+            if params.len() == 1 {
+                bail!("pass at least one field to update (--name, --url, --user-agent, --interval)");
+            }
+            let r: Value = conn.call("profiles.edit", Value::Object(params))?;
+            if json {
+                return print_json(&r);
+            }
+            println!("updated {}", r["name"].as_str().unwrap_or(&id));
         }
         ProfileCmd::Update { profile, force } => {
             let id = profile.map(|p| resolve(conn, &p)).transpose()?;
@@ -859,6 +1075,28 @@ fn bytes(n: u64) -> String {
         i += 1;
     }
     if i == 0 { format!("{n} B") } else { format!("{v:.1} {}", UNITS[i]) }
+}
+
+fn fmt_usage(u: &Value) -> String {
+    let used = u["upload"].as_u64().unwrap_or(0).saturating_add(u["download"].as_u64().unwrap_or(0));
+    let total = u["total"].as_u64().unwrap_or(0);
+    let mut out = String::new();
+    if total > 0 {
+        out += &format!(" · {} / {}", bytes(used), bytes(total));
+    } else if used > 0 {
+        out += &format!(" · {} used", bytes(used));
+    }
+    if let Some(exp) = u["expire"].as_u64().filter(|&t| t > 0) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if exp <= now {
+            let days = (now - exp) / 86_400;
+            out += &if days == 0 { " · expired today".into() } else { format!(" · expired {days}d ago") };
+        } else {
+            let days = (exp - now).div_ceil(86_400);
+            out += &format!(" · expires in {days}d");
+        }
+    }
+    out
 }
 
 fn fmt_delay(d: Option<u32>) -> String {

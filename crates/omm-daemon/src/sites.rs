@@ -231,7 +231,7 @@ fn default_name(url: &str) -> String {
 
 /// The connection of our probe: the newest one to `host` that came in
 /// through the mixed port from this machine.
-fn probe_connection<'a>(conns: &'a [Connection], host: &str) -> Option<&'a Connection> {
+pub(crate) fn probe_connection<'a>(conns: &'a [Connection], host: &str) -> Option<&'a Connection> {
     conns
         .iter()
         .filter(|c| {
@@ -243,7 +243,7 @@ fn probe_connection<'a>(conns: &'a [Connection], host: &str) -> Option<&'a Conne
         .max_by(|a, b| a.start.cmp(&b.start))
 }
 
-fn rule_of(c: &Connection) -> Option<String> {
+pub(crate) fn rule_of(c: &Connection) -> Option<String> {
     match (c.rule.as_str(), c.rule_payload.as_str()) {
         ("", _) => None,
         (r, "") => Some(r.to_owned()),
@@ -267,6 +267,7 @@ async fn check(state: &State, site: &Site) -> Outcome {
         }
     };
     let host = host_of(&site.url);
+    let started_ms = now_ms();
     let started = Instant::now();
     let resp = client.get(&site.url).header(reqwest::header::USER_AGENT, USER_AGENT).send().await;
     out.at = now_ms();
@@ -289,6 +290,24 @@ async fn check(state: &State, site: &Site) -> Outcome {
         out.rule = rule_of(c);
     }
     drop(resp);
+    // On a failed dial the connection is usually already gone from `/connections`;
+    // recover the rule and target from the problem log entry recorded during the probe.
+    if !out.ok && out.chain.is_empty() && out.rule.is_none() && !host.is_empty() {
+        let key = host.to_ascii_lowercase();
+        if let Some(view) = state.problems.lock().unwrap().get(&key)
+            && view.problem.last_seen >= started_ms - 2_000
+        {
+            let route = &view.problem.route;
+            if !route.target.is_empty() {
+                out.chain = vec![route.target.clone()];
+            }
+            out.rule = match (route.rule.as_str(), route.payload.as_str()) {
+                ("", _) => None,
+                (r, "") => Some(r.to_owned()),
+                (r, p) => Some(format!("{r},{p}")),
+            };
+        }
+    }
     out
 }
 

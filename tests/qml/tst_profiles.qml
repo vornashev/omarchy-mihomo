@@ -101,5 +101,30 @@ Rectangle {
       page.textKey("u")
       compare(mockService.calls.filter(function(c) { return c.method === "profiles.update" }).length, 1)
     }
+
+    function test_edit_meta_and_two_step_delete() {
+      var page = createTemporaryObject(pageComponent, scene)
+      tryCompare(page.items, "length", 2)
+      page.openEditMeta(page.items[1])
+      verify(page.typing)
+      findChild(page, "profileEditName").text = "Renamed Sub"
+      findChild(page, "profileEditUrl").text = "https://new.example/sub"
+      findChild(page, "profileEditInterval").text = "6"
+      page.saveEditMeta()
+      var edits = mockService.calls.filter(function(c) { return c.method === "profiles.edit" })
+      compare(edits.length, 1)
+      compare(edits[0].params.id, "p2")
+      compare(edits[0].params.name, "Renamed Sub")
+      compare(edits[0].params.url, "https://new.example/sub")
+      compare(edits[0].params.interval_hours, 6)
+      compare(edits[0].params.user_agent, null)
+
+      // First delete press only arms confirmation; second deletes.
+      page.requestDelete(page.items[1])
+      compare(page.confirmDeleteId, "p2")
+      compare(mockService.calls.filter(function(c) { return c.method === "profiles.remove" }).length, 0)
+      page.requestDelete(page.items[1])
+      compare(mockService.calls.filter(function(c) { return c.method === "profiles.remove" }).length, 1)
+    }
   }
 }

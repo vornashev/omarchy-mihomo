@@ -178,6 +178,75 @@ pub async fn watch_groups(state: Arc<State>) {
     }
 }
 
+/// Alert once per 24h when a remote subscription approaches quota (<10% left)
+/// or expiry (<= 3 days), or immediately when crossing into exhausted/expired.
+pub const SUB_WARN_DAYS: u64 = 3;
+const SUB_ALERT_COOLDOWN_MS: i64 = 24 * 3_600_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubAlert {
+    Quota { id: String, name: String, used: u64, total: u64, percent: u64, exhausted: bool },
+    Expiry { id: String, name: String, expire: u64, days_left: u64, expired: bool },
+}
+
+pub fn subscription_alerts(profiles: &[omm_config::profiles::Profile], now_secs: u64) -> Vec<SubAlert> {
+    let mut out = Vec::new();
+    for p in profiles.iter().filter(|p| p.is_remote() && !p.draft) {
+        let Some(u) = p.usage else { continue };
+        if u.total > 0 {
+            let used = u.upload.saturating_add(u.download);
+            let exhausted = used >= u.total;
+            let percent = ((u128::from(used) * 100) / u128::from(u.total)).min(100) as u64;
+            if exhausted || u128::from(used) * 10 >= u128::from(u.total) * 9 {
+                out.push(SubAlert::Quota { id: p.id.clone(), name: p.name.clone(), used, total: u.total, percent, exhausted });
+            }
+        }
+        if let Some(expire) = u.expire.filter(|&e| e > 0) {
+            let expired = expire <= now_secs;
+            let left_secs = expire.saturating_sub(now_secs);
+            if expired || left_secs <= SUB_WARN_DAYS * 86_400 {
+                let days_left = if expired { 0 } else { left_secs.div_ceil(86_400) };
+                out.push(SubAlert::Expiry { id: p.id.clone(), name: p.name.clone(), expire, days_left, expired });
+            }
+        }
+    }
+    out
+}
+
+pub async fn check_subscriptions(state: &State) {
+    let profiles = state.config.profiles_snapshot().await;
+    let now_secs = omm_config::profiles::now();
+    let now_ms = crate::problems::now_ms();
+    for alert in subscription_alerts(&profiles, now_secs) {
+        match alert {
+            SubAlert::Quota { id, name, used, total, percent, exhausted } => {
+                let key = format!("sub_quota:{id}");
+                let recent = state.notice(&key).is_some_and(|n| {
+                    now_ms - n.at < SUB_ALERT_COOLDOWN_MS && n.data["exhausted"].as_bool() == Some(exhausted)
+                });
+                if !recent {
+                    let urgency = if exhausted { "critical" } else { "normal" };
+                    state.notify(&key, "subscription_quota", urgency, json!({
+                        "id": id, "name": name, "used": used, "total": total, "percent": percent, "exhausted": exhausted
+                    }));
+                }
+            }
+            SubAlert::Expiry { id, name, expire, days_left, expired } => {
+                let key = format!("sub_expiry:{id}");
+                let recent = state.notice(&key).is_some_and(|n| {
+                    now_ms - n.at < SUB_ALERT_COOLDOWN_MS && n.data["expired"].as_bool() == Some(expired)
+                });
+                if !recent {
+                    let urgency = if expired { "critical" } else { "normal" };
+                    state.notify(&key, "subscription_expiry", urgency, json!({
+                        "id": id, "name": name, "expire": expire, "days_left": days_left, "expired": expired
+                    }));
+                }
+            }
+        }
+    }
+}
+
 /// Hosts failing through `group` in the last half hour, busiest first.
 fn failing_hosts(state: &State, group: &str) -> Vec<serde_json::Value> {
     let since = crate::problems::now_ms() - 30 * 60_000;
@@ -221,5 +290,43 @@ mod tests {
         }}))
         .unwrap();
         assert_eq!(dead_groups(&p), vec![("AI".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn subscription_quota_and_expiry_alerts() {
+        use omm_config::profiles::{Profile, Source, Usage};
+        let now = 1_800_000_000;
+        let mk = |id: &str, remote: bool, draft: bool, usage: Option<Usage>| Profile {
+            id: id.into(),
+            name: id.into(),
+            source: if remote { Source::Remote { url: "https://example.test/sub".into(), user_agent: None } } else { Source::Local },
+            updated: Some(now),
+            interval_hours: None,
+            usage,
+            etag: None,
+            last_error: None,
+            draft,
+        };
+        let profiles = vec![
+            // Healthy: 50% used, 10 days left → no alert.
+            mk("ok", true, false, Some(Usage { upload: 25, download: 25, total: 100, expire: Some(now + 10 * 86_400) })),
+            // Unlimited (total=0), no expiry → no alert.
+            mk("unlim", true, false, Some(Usage { upload: 999, download: 999, total: 0, expire: None })),
+            // Draft remote ignored.
+            mk("draft", true, true, Some(Usage { upload: 100, download: 0, total: 100, expire: Some(now - 10) })),
+            // Local profile ignored.
+            mk("local", false, false, Some(Usage { upload: 100, download: 0, total: 100, expire: Some(now - 10) })),
+            // Low quota (92% used) + expiring in 2 days.
+            mk("warn", true, false, Some(Usage { upload: 40, download: 52, total: 100, expire: Some(now + 2 * 86_400 - 100) })),
+            // Exhausted (>100%) + already expired.
+            mk("done", true, false, Some(Usage { upload: 60, download: 55, total: 100, expire: Some(now - 1) })),
+        ];
+        let alerts = subscription_alerts(&profiles, now);
+        assert_eq!(alerts, vec![
+            SubAlert::Quota { id: "warn".into(), name: "warn".into(), used: 92, total: 100, percent: 92, exhausted: false },
+            SubAlert::Expiry { id: "warn".into(), name: "warn".into(), expire: now + 2 * 86_400 - 100, days_left: 2, expired: false },
+            SubAlert::Quota { id: "done".into(), name: "done".into(), used: 115, total: 100, percent: 100, exhausted: true },
+            SubAlert::Expiry { id: "done".into(), name: "done".into(), expire: now - 1, days_left: 0, expired: true },
+        ]);
     }
 }

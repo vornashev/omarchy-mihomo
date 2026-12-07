@@ -8,10 +8,11 @@ A [mihomo](https://github.com/MetaCubeX/mihomo) control panel in the Omarchy bar
 
 - **Shows what fails.** Connections that time out, get reset or hit a DNS sinkhole are grouped by site and by the rule that sent them. One key opens a route editor for the site.
 - **Fixes what nobody routed.** Autofix tries a failing site through your other proxy groups and puts the working route on trial as a temporary rule, kept only while it keeps working. Sites your rules or the subscription already send somewhere, and strict groups such as a work VPN, are left alone. Settings → Automation switches it to only showing or suggesting, or off.
-- **Your rules on top of the subscription.** Rules by domain, app, path or IP, rule sets from the MetaCubeX catalog, a history with undo. Subscription updates keep them.
-- **Proxies and profiles.** Group cards with health and latency history, node editors for every protocol mihomo supports, import from links or YAML, several subscriptions.
+- **Your rules on top of the subscription.** Rules by domain, app, path or IP, rule sets from the MetaCubeX catalog, search, inline route explanation (`rules.explain`), and a history with undo. Subscription updates keep them.
+- **Proxies and profiles.** Group cards with health and latency history, node comparison across custom URLs, node editors for every protocol mihomo supports, runtime proxy-provider status/refresh/healthcheck, import from links or YAML, multiple subscriptions with metadata editing, quota/expiry alerts, and profile YAML export (original or effective).
+- **Site check and Exit IP.** Test your list of sites through the core's mixed port to see real reachability, latency, matched rule (including failed dials), one-click rule creation, and manual outbound Exit-IP lookup.
 - **Traffic.** How much each app, site, country and node moved over 30 days, with alerts for unusual spikes.
-- **The rest.** DNS over the profile's own, live connections and logs, core updates with rollback, a backup of the whole setup in one file.
+- **The rest.** DNS layered over the profile's own with DNS and Fake-IP cache flush, live connections (pause, close filtered) and logs (copy visible, level filters), core start/stop/restart, updates and config snapshots with rollback, global search (`Ctrl+K`), and one-file backup.
 
 | Problems and routes | Rules | Traffic |
 |---|---|---|
@@ -48,7 +49,7 @@ Coming from Clash Verge Rev: `omm migrate cvr` imports its profiles, closes it, 
 omarchy plugin update vornashev.omarchy-mihomo
 ```
 
-After updating the widget, open **Settings → Main**. Choose **Update daemon** when a newer native release is required. Source installations update by rerunning `packaging/install.sh` from the updated source checkout. Packaged binaries update through pacman. Core updates are offered in Settings → Core and are never installed on their own.
+After updating the widget, open **Settings → General**. Choose **Update daemon** when a newer native release is required. Source installations update by rerunning `packaging/install.sh` from the updated source checkout. Packaged binaries update through pacman. Core updates are offered in Settings → Core and are never installed on their own.
 
 ## Remove
 
@@ -60,7 +61,7 @@ This stops and removes the services, the binaries, the core and the plugin. Your
 
 ## Configure
 
-The widget's own settings (Omarchy bar settings, or Settings → Main in the panel):
+The widget's own settings (Omarchy bar settings, or Settings → General in the panel):
 
 | Setting | Values | Default |
 |---|---|---|
@@ -83,7 +84,7 @@ The plugin runs inside the Omarchy shell without a sandbox, like every Omarchy p
 - **Files:** `~/.local/bin/{omm,omarchy-mihomod}`, `~/.config/systemd/user/omarchy-mihomo{d,-core}.service`, the core in `~/.local/lib/omarchy-mihomo`, data in `~/.local/share/omarchy-mihomo`, and a native release version marker beside the core. Source builds from a marketplace checkout also use `~/.cache/omarchy-mihomo`. Omarchy adds the widget to the bar when you enable it.
 - **Privileges:** none by default. For TUN, `sudo setcap cap_net_admin,cap_net_bind_service,cap_net_raw=ep` on the core binary, only when you agree. Fixes that need root (the same `setcap` after a core update, `omm migrate cvr`) open a terminal where `sudo` asks.
 - **Services:** two `systemd --user` units, the daemon and the core. Nothing runs as root.
-- **Network:** besides your own proxies, GitHub (core releases, once a day a check for a newer one), your subscription URLs, rule sets you add and the MetaCubeX `country.mmdb` once. No telemetry.
+- **Network:** besides your own proxies, GitHub (plugin/daemon and core releases, plus a daily check for a newer core), your subscription URLs, rule sets you add, the MetaCubeX `country.mmdb` once, `www.gstatic.com/generate_204` for default latency probes, `www.google.com/s2/favicons` (falling back to each site's `/favicon.ico`) for cached Site Check icons unless set to Letter/file, and `api.ipify.org` (fallback `ifconfig.me`) only when you manually run the Exit-IP check. No telemetry.
 - **System proxy:** only when you turn it on in the panel; it is put back when you turn it off or the daemon stops.
 
 ## More

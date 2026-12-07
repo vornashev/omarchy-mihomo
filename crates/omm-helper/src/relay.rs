@@ -31,6 +31,7 @@ fn allowed(method: &Method, path: &str) -> bool {
                 path,
                 "/version"
                     | "/configs"
+                    | "/dns/query"
                     | "/proxies"
                     | "/rules"
                     | "/providers/rules"
@@ -41,11 +42,18 @@ fn allowed(method: &Method, path: &str) -> bool {
                     | "/memory"
             ) || matches!(
                 parts.as_slice(),
-                ["proxies", _] | ["proxies", _, "delay"] | ["group", _, "delay"]
+                ["proxies", _]
+                    | ["proxies", _, "delay"]
+                    | ["group", _, "delay"]
+                    | ["providers", "proxies", _, "healthcheck"]
             )
         }
         Method::PATCH => path == "/configs",
-        Method::PUT => matches!(parts.as_slice(), ["proxies", _]),
+        Method::PUT => matches!(
+            parts.as_slice(),
+            ["proxies", _] | ["providers", "rules", _] | ["providers", "proxies", _]
+        ),
+        Method::POST => matches!(path, "/configs/geo" | "/cache/fakeip/flush" | "/cache/dns/flush"),
         Method::DELETE => path == "/connections" || matches!(parts.as_slice(), ["connections", _]),
         _ => false,
     }
@@ -67,12 +75,19 @@ async fn forward(req: Request<Incoming>, service: Arc<Service>) -> Result<Respon
         bail!("configuration patch is not allowed");
     }
     if parts.method == Method::PUT {
-        let v: serde_json::Value = serde_json::from_slice(&bytes)?;
-        if !v.as_object().is_some_and(|m| {
-            m.len() == 1 && m.get("name").is_some_and(serde_json::Value::is_string)
-        }) {
-            bail!("invalid proxy selection");
+        if parts.uri.path().starts_with("/proxies/") {
+            let v: serde_json::Value = serde_json::from_slice(&bytes)?;
+            if !v.as_object().is_some_and(|m| {
+                m.len() == 1 && m.get("name").is_some_and(serde_json::Value::is_string)
+            }) {
+                bail!("invalid proxy selection");
+            }
+        } else if !bytes.is_empty() {
+            bail!("provider refresh takes no request body");
         }
+    }
+    if parts.method == Method::POST && !bytes.is_empty() && bytes.as_ref() != b"{}" {
+        bail!("controller POST action takes no arguments");
     }
     let socket = UnixStream::connect(service.controller()).await?;
     let (mut sender, connection) =
@@ -164,5 +179,22 @@ mod tests {
         assert!(allowed(&Method::PUT, "/proxies/AI"));
         assert!(allowed(&Method::GET, "/proxies/AI/delay"));
         assert!(!allowed(&Method::GET, "/providers/proxies/../../configs"));
+
+        // Newly allowed safe routes.
+        assert!(allowed(&Method::GET, "/dns/query"));
+        assert!(allowed(&Method::GET, "/providers/proxies/sub1/healthcheck"));
+        assert!(allowed(&Method::PUT, "/providers/rules/ru"));
+        assert!(allowed(&Method::PUT, "/providers/proxies/sub1"));
+        assert!(allowed(&Method::POST, "/configs/geo"));
+        assert!(allowed(&Method::POST, "/cache/fakeip/flush"));
+        assert!(allowed(&Method::POST, "/cache/dns/flush"));
+
+        // Wrong methods or sensitive paths remain blocked.
+        assert!(!allowed(&Method::PUT, "/cache/dns/flush"));
+        assert!(!allowed(&Method::POST, "/configs"));
+        assert!(!allowed(&Method::POST, "/restart"));
+        assert!(!allowed(&Method::DELETE, "/providers/proxies/sub1"));
+        assert!(!allowed(&Method::PUT, "/providers/proxies/.."));
+        assert!(!allowed(&Method::GET, "/providers/proxies/a/b/healthcheck"));
     }
 }

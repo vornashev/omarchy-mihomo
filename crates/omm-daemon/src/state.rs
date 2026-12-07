@@ -117,7 +117,7 @@ impl State {
                 "core_down" | "core_up" => n.core,
                 "dead_group" | "group_alive" => n.dead_group,
                 "strict_down" | "strict_up" => n.strict,
-                "subscription" => n.subscription,
+                "subscription" | "subscription_quota" | "subscription_expiry" => n.subscription,
                 "orphans" => n.orphans,
                 "traffic_spike" | "traffic_route" => n.traffic,
                 "core_update" => n.updates,

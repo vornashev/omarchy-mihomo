@@ -30,6 +30,10 @@ Rectangle {
     }
     function test_levels_and_case_insensitive_search() {
       compare(page.shown.length, 4)
+      service.logLines = service.logLines.concat([{type: "debug", payload: "[DBG] trace", timestamp: 5000}])
+      compare(page.shown.length, 5)
+      page.level = "info"; compare(page.shown.length, 4)
+      page.level = "debug"; compare(page.shown.length, 1)
       page.level = "warning"; compare(page.shown.length, 3)
       page.level = "error"; compare(page.shown.length, 2)
       page.search = "dns"; compare(page.shown.length, 1)

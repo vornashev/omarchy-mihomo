@@ -10,7 +10,66 @@ Item {
   property var entry: ({})
   property var metadata: ({})
   property string loadedName: ""
+  property string loadedProvider: ""
+  property var runtimeInfo: null
+  property string providerBusy: ""
+  property string providerStatus: ""
+  function loadRuntime(force) {
+    if (!svc || !entry.provider) {
+      runtimeInfo = null;
+      loadedProvider = "";
+      return;
+    }
+    if (!force && loadedProvider === entry.provider)
+      return;
+    loadedProvider = entry.provider;
+    var name = entry.provider;
+    svc.request("proxy_providers.list", null, function (r, e) {
+      if (e || !r || !r.items)
+        return;
+      if (root.entry.provider !== name)
+        return;
+      root.runtimeInfo = r.items.find(function (x) { return x.name === name; }) || null;
+    });
+  }
+  function refreshProvider() {
+    if (!svc || !entry.provider)
+      return;
+    providerBusy = "refresh";
+    providerStatus = "";
+    svc.request("proxy_providers.refresh", { name: entry.provider }, function (r, e) {
+      root.providerBusy = "";
+      root.providerStatus = e ? e.message : MihomoI18n.t("providerRefreshed");
+      if (!e)
+        root.loadRuntime(true);
+    });
+  }
+  function checkProvider() {
+    if (!svc || !entry.provider)
+      return;
+    providerBusy = "check";
+    providerStatus = "";
+    svc.request("proxy_providers.healthcheck", { name: entry.provider }, function (r, e) {
+      root.providerBusy = "";
+      root.providerStatus = e ? e.message : MihomoI18n.t("providerChecked");
+      if (!e)
+        root.loadRuntime(true);
+    });
+  }
+  function providerSummaryText() {
+    var ri = runtimeInfo;
+    if (!ri)
+      return "";
+    var parts = [MihomoI18n.t("providerSummary").arg(ri.vehicle || "HTTP").arg(ri.count || 0).arg(ri.alive || 0).arg(ri.failed || 0)];
+    if (ri.usage && ri.usage.total > 0 && svc && svc.formatBytes)
+      parts.push(MihomoI18n.t("usage").arg(svc.formatBytes((ri.usage.upload || 0) + (ri.usage.download || 0))).arg(svc.formatBytes(ri.usage.total)));
+    var ts = ri.updated_at ? Date.parse(ri.updated_at) : NaN;
+    if (!isNaN(ts) && ts > 0 && svc && svc.ago)
+      parts.push(MihomoI18n.t("updatedAgo").arg(svc.ago(ts)));
+    return parts.join(" · ");
+  }
   function loadDefinition() {
+    loadRuntime(false);
     if (!svc || !entry.name || entry.definition_available === false || loadedName === entry.name)
       return;
     loadedName = entry.name;
@@ -169,10 +228,47 @@ Item {
         }
       }
     }
-    Btn {
+    Txt {
+      objectName: "providerRuntimeSummary"
+      visible: !!root.runtimeInfo
+      width: parent.width
+      text: root.providerSummaryText()
+      wrapMode: Text.Wrap
+      dim: true
+      font.pixelSize: Style.font.bodySmall
+    }
+    Flow {
       visible: !!root.entry.provider
-      text: MihomoI18n.t("nodeOpenSubscription").arg(root.entry.provider || "")
-      onClicked: root.openSubscription()
+      width: parent.width
+      spacing: Style.space(8)
+      Btn {
+        text: MihomoI18n.t("nodeOpenSubscription").arg(root.entry.provider || "")
+        onClicked: root.openSubscription()
+      }
+      Btn {
+        objectName: "providerRefreshBtn"
+        icon: Icons.refresh
+        text: MihomoI18n.t("providerRefresh")
+        busy: root.providerBusy === "refresh"
+        enabled: root.providerBusy === ""
+        onClicked: root.refreshProvider()
+      }
+      Btn {
+        objectName: "providerCheckBtn"
+        icon: Icons.test
+        text: MihomoI18n.t("providerHealthcheck")
+        busy: root.providerBusy === "check"
+        enabled: root.providerBusy === ""
+        onClicked: root.checkProvider()
+      }
+    }
+    Txt {
+      visible: root.providerStatus !== ""
+      width: parent.width
+      text: root.providerStatus
+      wrapMode: Text.Wrap
+      dim: true
+      font.pixelSize: Style.font.bodySmall
     }
     Txt {
       visible: root.entry.definition_available === false

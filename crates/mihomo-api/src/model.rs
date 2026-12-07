@@ -227,6 +227,36 @@ pub struct RuleProvider {
     pub updated_at: String,
 }
 
+/// `GET /providers/proxies`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxyProviders {
+    pub providers: BTreeMap<String, ProxyProvider>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ProxyProvider {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub vehicle_type: String,
+    pub updated_at: String,
+    pub test_url: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub proxies: Vec<Proxy>,
+    pub subscription_info: Option<SubscriptionInfo>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct SubscriptionInfo {
+    pub upload: u64,
+    pub download: u64,
+    pub total: u64,
+    pub expire: u64,
+}
+
 fn null_as_default<'de, D, T>(de: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -267,5 +297,23 @@ mod tests {
         assert!(p.is_group());
         let d: Proxy = serde_json::from_str(r#"{"name":"DIRECT","type":"Direct"}"#).unwrap();
         assert!(!d.is_group());
+    }
+
+    #[test]
+    fn parses_proxy_providers() {
+        let raw = r#"{"providers":{
+            "sub1":{"name":"sub1","type":"Proxy","vehicleType":"HTTP","updatedAt":"2026-12-01T10:00:00Z","testUrl":"https://www.gstatic.com/generate_204",
+                    "proxies":[{"name":"DE","type":"Vless","history":[{"time":"t","delay":85}]},{"name":"FR","type":"Vless","history":[{"time":"t","delay":0}]}],
+                    "subscriptionInfo":{"Upload":100,"Download":200,"Total":1000,"Expire":1800000000}},
+            "default":{"name":"default","type":"Proxy","vehicleType":"Compatible","proxies":null}
+        }}"#;
+        let pp: ProxyProviders = serde_json::from_str(raw).unwrap();
+        let s = &pp.providers["sub1"];
+        assert_eq!(s.vehicle_type, "HTTP");
+        assert_eq!(s.proxies.len(), 2);
+        assert_eq!(s.proxies[0].last_delay(), Some(85));
+        assert_eq!(s.proxies[1].last_delay(), Some(0));
+        assert_eq!(s.subscription_info, Some(SubscriptionInfo { upload: 100, download: 200, total: 1000, expire: 1_800_000_000 }));
+        assert!(pp.providers["default"].proxies.is_empty());
     }
 }

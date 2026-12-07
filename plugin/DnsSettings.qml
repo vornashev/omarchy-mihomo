@@ -13,6 +13,7 @@ Item {
   property var info: null
   property var answer: null
   property bool querying: false
+  property string flushing: ""
   readonly property var s: info ? info.settings : null
   readonly property var dns: info && info.effective && info.effective.dns ? info.effective.dns : ({})
   readonly property bool typing: [serversField, fallbackField, bootstrapField, filterField, policyDomain, policyServer, queryField].some(function(f) { return f.input.activeFocus })
@@ -39,6 +40,13 @@ Item {
     svc.request("dns.query", { name: name, type: queryType.current }, function(r, err) {
       root.querying = false
       root.answer = err ? { error: err.message } : r
+    }, true)
+  }
+  function flushCache(wantDns, wantFakeip) {
+    flushing = wantFakeip && !wantDns ? "fakeip" : "dns"
+    svc.request("dns.flush", { dns: wantDns, fakeip: wantFakeip }, function(r, err) {
+      root.flushing = ""
+      if (root.panel) root.panel.notify(err ? err.message : MihomoI18n.t(wantFakeip && !wantDns ? "dnsFakeIpFlushed" : "dnsCacheFlushed"))
     }, true)
   }
   function answerText(a) {
@@ -167,6 +175,35 @@ Item {
           color: root.answer && root.answer.error ? root.svc.red : Commons.Color.popups.text
           font.pixelSize: Style.font.body
           wrapMode: Text.Wrap
+        }
+      }
+
+      Rectangle { width: parent.width; height: 1; color: Util.alpha(Commons.Color.popups.text, 0.12) }
+
+      Column {
+        width: parent.width
+        spacing: Style.space(8)
+        Txt { text: MihomoI18n.t("dnsCache"); bold: true }
+        Txt { width: parent.width; text: MihomoI18n.t("dnsCacheHint"); dim: true; font.pixelSize: Style.font.bodySmall; wrapMode: Text.Wrap }
+        Row {
+          spacing: Style.space(8)
+          Btn {
+            objectName: "dnsFlushBtn"
+            icon: Icons.refresh
+            text: MihomoI18n.t("dnsFlush")
+            busy: root.flushing === "dns"
+            enabled: root.flushing === ""
+            onClicked: root.flushCache(true, false)
+          }
+          Btn {
+            objectName: "dnsFlushFakeIpBtn"
+            icon: Icons.remove
+            text: MihomoI18n.t("dnsFlushFakeIp")
+            tooltip: MihomoI18n.t("dnsFlushFakeIpHint")
+            busy: root.flushing === "fakeip"
+            enabled: root.flushing === ""
+            onClicked: root.flushCache(false, true)
+          }
         }
       }
     }
