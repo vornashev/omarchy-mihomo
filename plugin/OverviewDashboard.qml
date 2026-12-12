@@ -224,7 +224,7 @@ Item {
       series: root.hour ? [{ key: "all", label: MihomoI18n.t("chartAll"), color: Commons.Color.accent, upColor: root.svc.peach, up: root.hour.all.up, down: root.hour.all.down }] : []
       from: root.hour ? root.hour.from : 0
       step: root.hour ? root.hour.step : TM.MINUTE
-      timeLabel: root.timeLabel
+      function timeLabel(ms, longFormat) { return root.timeLabel(ms, longFormat) }
     }
   }
 

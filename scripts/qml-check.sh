@@ -45,9 +45,15 @@ if [[ -n $missing ]]; then
 fi
 
 mapfile -t files < <(ls plugin/*.qml | grep -vE '/(Modal)?Panel.qml$')
+# Older Qt releases reject flags for diagnostics introduced in newer versions.
+lint_help=$("$lint" --help)
+style_flags=()
+for flag in --renamed-type --id-shadows-member --block-scope-var-declaration; do
+  if [[ $lint_help == *"$flag "* ]]; then style_flags+=("$flag" disable); fi
+done
 if ! "$lint" -i plugin/qmldir -I tests/qml/stubs \
     --unqualified disable --missing-property disable --compiler disable \
-    --renamed-type disable --id-shadows-member disable --block-scope-var-declaration disable \
+    "${style_flags[@]}" \
     --signal-handler-parameters info --unused-imports warning --max-warnings 1 "${files[@]}" >"$lint_log" 2>&1; then
   cat "$lint_log"
   echo "qmllint found problems"

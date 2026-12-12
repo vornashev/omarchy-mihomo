@@ -488,7 +488,7 @@ Item {
       metric: root.metric
       hidden: root.hidden
       visible: root.totalBytes > 0
-      timeLabel: root.timeLabel
+      function timeLabel(ms, longFormat) { return root.timeLabel(ms, longFormat) }
       focusKey: root.litKey
       bandDay: root.heatDay
       bandHour: root.heatHour
