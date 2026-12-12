@@ -6,6 +6,11 @@ on:
 permissions:
   contents: read
 jobs:
+  tun-dns:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/tun-dns.sh
   rust:
     strategy:
       fail-fast: false

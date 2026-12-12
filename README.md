@@ -33,7 +33,7 @@ omarchy plugin add https://github.com/vornashev/omarchy-mihomo --enable
 
 1. Click the shield in the bar and choose **Install daemon**. The widget downloads the matching `omm` and `omarchy-mihomod` binaries from the versioned GitHub release. It verifies both SHA-256 digests before installing either binary and starts the daemon. This uses Bash, curl, jq, coreutils, flock and your systemd user session. First installation needs access to GitHub.
 2. Open **Profiles** and add a subscription link or a local YAML file. The daemon downloads the pinned mihomo core, checks its SHA-256 and starts it once a profile is available.
-3. For TUN mode, use the capabilities action in the panel. This step asks for `sudo`. Regular proxy use works without it.
+3. For TUN mode, use the capabilities action in the panel. Approve `sudo` in the terminal. This also sets up passwordless DNS changes for the default TUN interface when systemd-resolved is active. Regular proxy use works without it.
 
 Coming from Clash Verge Rev: `omm migrate cvr` imports its profiles, closes it, takes it out of autostart, switches off its system service (with `sudo`) and starts this core instead; `omm migrate cvr --undo` brings it back.
 
@@ -56,7 +56,7 @@ After updating the widget, open **Settings → Main**. Choose **Update daemon** 
 ~/.config/omarchy/plugins/vornashev.omarchy-mihomo/packaging/install.sh --uninstall
 ```
 
-This stops and removes the services, the binaries, the core and the plugin. Your profiles, rules and statistics stay in `~/.local/share/omarchy-mihomo`; add `--purge` to delete them as well. To remove only the widget: `omarchy plugin remove vornashev.omarchy-mihomo`.
+If TUN DNS permissions were installed, the uninstaller asks for `sudo` to remove the matching rule. It stops and removes the services, the binaries, the core and the plugin. Your profiles, rules and statistics stay in `~/.local/share/omarchy-mihomo`; add `--purge` to delete them as well. To remove only the widget: `omarchy plugin remove vornashev.omarchy-mihomo`.
 
 ## Configure
 
@@ -81,6 +81,7 @@ bindd = SUPER ALT, P, Mihomo rule for window, exec, omm rule-for-window
 The plugin runs inside the Omarchy shell without a sandbox, like every Omarchy plugin. In detail:
 
 - **Files:** `~/.local/bin/{omm,omarchy-mihomod}`, `~/.config/systemd/user/omarchy-mihomo{d,-core}.service`, the core in `~/.local/lib/omarchy-mihomo`, data in `~/.local/share/omarchy-mihomo`, and a native release version marker beside the core. Source builds from a marketplace checkout also use `~/.cache/omarchy-mihomo`. Omarchy adds the widget to the bar when you enable it.
+- **TUN DNS on Linux:** `omm fix setcap` sets up the core and restarts it if running. On systems with active systemd-resolved it installs a core-only PATH override and a per-user rule in `/etc/sudoers.d/99-omm-meta-dns-<uid>`. Any process running as that user can run four exact `/usr/bin/resolvectl` commands as root without a password: `domain Meta ~.`, `default-route Meta true`, `dns Meta 198.18.0.2`, and `revert Meta`. Custom devices or DNS addresses may still prompt. Run `omm fix setcap` to retrofit an existing installation.
 - **Privileges:** none by default. For TUN, `sudo setcap cap_net_admin,cap_net_bind_service,cap_net_raw=ep` on the core binary, only when you agree. Fixes that need root (the same `setcap` after a core update, `omm migrate cvr`) open a terminal where `sudo` asks.
 - **Services:** two `systemd --user` units, the daemon and the core. Nothing runs as root.
 - **Network:** besides your own proxies, GitHub (core releases, once a day a check for a newer one), your subscription URLs, rule sets you add and the MetaCubeX `country.mmdb` once. No telemetry.

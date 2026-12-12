@@ -33,16 +33,20 @@ pub fn core_install(version: Option<&str>, proxy: Option<&str>, dest: Option<Pat
     Ok(())
 }
 
-/// `sudo setcap` on our core binary. Interactive: sudo asks for a password.
+/// Run both TUN grants in the same terminal so they share a sudo timestamp.
 pub fn core_setcap() -> Result<()> {
     let bin = core_bin::default_path();
     if !bin.is_file() {
         bail!("{} not found; run `omm core install` first", bin.display());
     }
     println!("sudo setcap {} {}", core_bin::CAPABILITIES, bin.display());
-    let status = Command::new("sudo").arg("setcap").arg(core_bin::CAPABILITIES).arg(&bin).status().context("run sudo")?;
+    let status = Command::new("bash")
+        .args(["-c", include_str!("../../../packaging/tun-dns.sh"), "omm-tun", "install", core_bin::CAPABILITIES])
+        .arg(&bin)
+        .status()
+        .context("run TUN setup")?;
     if !status.success() {
-        bail!("setcap failed");
+        bail!("TUN setup failed; retry with `omm fix setcap`");
     }
     println!("ok: {}", getcap(&bin));
     Ok(())
