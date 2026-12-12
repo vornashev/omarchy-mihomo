@@ -26,7 +26,7 @@ Item {
 
   function delayText(d) { return d === null || d === undefined ? "—" : (d === 0 ? MihomoI18n.t("timeout") : d + " " + MihomoI18n.t("ms")) }
   function delayColor(d) { return d === null || d === undefined ? Commons.Color.popups.text : (d === 0 ? svc.red : (d < 400 ? Commons.Color.popups.text : svc.yellow)) }
-  function timeLabel(ms, long) { return new Date(ms).toLocaleString(Qt.locale(MihomoI18n.language === "en" ? "en_US" : "ru_RU"), "HH:mm") }
+  function timeLabel(ms, longFormat) { return new Date(ms).toLocaleString(Qt.locale(MihomoI18n.language === "en" ? "en_US" : "ru_RU"), "HH:mm") }
 
   component Card: Rectangle {
     radius: Style.cornerRadius

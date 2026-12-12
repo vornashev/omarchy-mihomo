@@ -18,7 +18,7 @@ Item {
   property string metric: "both"
   property var hidden: ({})
   // Formats a bucket start for the axis and the tooltip.
-  property var timeLabel: function(ms, long) { return "" }
+  property var timeLabel: function(ms, longFormat) { return "" }
   // Key of the series to bring forward; the rest fade.
   property string focusKey: ""
   // A slice drawn over the stack, aligned to the same buckets:

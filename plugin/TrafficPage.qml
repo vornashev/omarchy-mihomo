@@ -247,12 +247,12 @@ Item {
     else if (t === "d") metric = metric === "both" ? "down" : (metric === "down" ? "up" : "both")
   }
 
-  function timeLabel(ms, long) {
+  function timeLabel(ms, longFormat) {
     var d = new Date(ms)
     var loc = Qt.locale(MihomoI18n.language === "en" ? "en_US" : "ru_RU")
     var step = view ? view.step : TM.MINUTE
     var span = view ? view.to - view.from : TM.DAY
-    if (long) return d.toLocaleString(loc, span > TM.DAY ? "ddd d MMM, HH:mm" : "HH:mm") + (step > TM.MINUTE ? "–" + new Date(ms + step).toLocaleString(loc, "HH:mm") : "")
+    if (longFormat) return d.toLocaleString(loc, span > TM.DAY ? "ddd d MMM, HH:mm" : "HH:mm") + (step > TM.MINUTE ? "–" + new Date(ms + step).toLocaleString(loc, "HH:mm") : "")
     if (span > 2 * TM.DAY) return d.toLocaleString(loc, step >= TM.DAY ? "d MMM" : "ddd d")
     return d.toLocaleString(loc, "HH:mm")
   }
