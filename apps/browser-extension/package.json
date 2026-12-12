@@ -1,0 +1,24 @@
+{
+  "name": "omarchy-mihomo-browser-extension",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "npm run build:chromium && npm run build:firefox",
+    "build:chromium": "TARGET=chromium vite build",
+    "build:firefox": "TARGET=firefox vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "lucide-preact": "^1.90.0",
+    "preact": "^10.25.4"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.9.3",
+    "@types/chrome": "^0.0.295",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5"
+  }
+}

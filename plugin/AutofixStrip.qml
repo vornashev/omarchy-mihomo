@@ -22,17 +22,19 @@ Rectangle {
     var f = fix
     if (!f) return null
     switch (f.state) {
-    case "checking": return { icon: Icons.refresh, color: Commons.Color.muted, title: MihomoI18n.t("afStripChecking"), sub: "" }
+    case "checking": return { icon: Icons.refresh, color: Tone.faint, title: MihomoI18n.t("afStripChecking"), sub: "" }
     case "found": return { icon: Icons.sparkles, color: Commons.Color.accent, title: MihomoI18n.t("afStripFound").arg(f.target).arg(best ? best.delay : 0),
       sub: (f.results || []).map(function(o) { return o.target + " " + (o.ok ? o.delay + " " + MihomoI18n.t("ms") : (o.error === "timeout" ? MihomoI18n.t("timeout") : (o.error || ""))) }).join(" · ") }
-    case "trial": return { icon: Icons.timer, color: svc.green, title: MihomoI18n.t("afStripTrial").arg(f.target).arg(Math.max(1, Math.round((f.ends_at - now) / 60000))),
+    case "trial":
+      if (f.paused_at != null) return { icon: Icons.timer, color: Tone.faint, title: MihomoI18n.t("afPaused").arg(f.target), sub: MihomoI18n.t("afResume") }
+      return { icon: Icons.timer, color: svc.green, title: MihomoI18n.t("afStripTrial").arg(f.target).arg(Math.max(1, Math.round((f.ends_at - now) / 60000))),
       sub: MihomoI18n.t("afStripTrialSub").arg(f.trial_ok).arg(f.trial_failed) }
     case "rolled_back":
       var failed = (f.tried || [])[(f.tried || []).length - 1] || ""
       return { icon: Icons.undo, color: svc.red, title: MihomoI18n.t("afStripRolled").arg(failed).arg(f.trial_failed), sub: MihomoI18n.t("afStripRolledSub") }
     case "protected":
       var pr = f.protect || {}
-      return { icon: pr.reason === "strict" ? Icons.lock : Icons.shield, color: pr.reason === "strict" ? svc.yellow : Commons.Color.muted, title: MihomoI18n.t("afProtect_" + pr.reason).arg(pr.by),
+      return { icon: pr.reason === "strict" ? Icons.lock : Icons.shield, color: pr.reason === "strict" ? svc.yellow : Tone.faint, title: MihomoI18n.t("afProtect_" + pr.reason).arg(pr.by),
         sub: pr.reason === "strict" ? MihomoI18n.t("afProtectSub_strict") : MihomoI18n.t("afProtectSub_explicit") }
     case "unreachable": return { icon: Icons.timer, color: svc.peach, title: MihomoI18n.t("afTitleUnreachable").arg(f.host), sub: MihomoI18n.t("afStripUnreachable").arg(svc.clock(f.until)) }
     }
@@ -60,7 +62,7 @@ Rectangle {
     anchors.left: parent.left; anchors.leftMargin: Style.space(10)
     anchors.verticalCenter: parent.verticalCenter
     text: root.view ? root.view.icon : ""
-    color: root.view ? root.view.color : Commons.Color.muted
+    color: root.view ? root.view.color : Tone.faint
     font.pixelSize: Style.font.icon
   }
   Column {
@@ -69,7 +71,7 @@ Rectangle {
     anchors.right: acts.left; anchors.rightMargin: Style.space(8)
     anchors.verticalCenter: parent.verticalCenter
     spacing: Style.space(2)
-    Txt { width: parent.width; text: root.view ? root.view.title : ""; bold: true; color: root.view ? root.view.color : Commons.Color.muted; font.pixelSize: Style.font.body }
+    Txt { width: parent.width; text: root.view ? root.view.title : ""; bold: true; color: root.view ? root.view.color : Tone.faint; font.pixelSize: Style.font.body }
     Txt { visible: text !== ""; width: parent.width; text: root.view ? root.view.sub : ""; dim: true; font.pixelSize: Style.font.bodySmall }
   }
   Row {

@@ -13,6 +13,7 @@ Item {
   property var panel
 
   property var items: []
+  property var globalOverrides: []
   property string current: ""
   // Daemon's data directory, for opening profile and override files.
   property string dataRoot: Quickshell.env("HOME") + "/.local/share/omarchy-mihomo"
@@ -30,6 +31,7 @@ Item {
     svc.request("profiles.list", null, function(r) {
       if (!r) return
       items = r.items
+      globalOverrides = Array.isArray(r.global_overrides) ? r.global_overrides : []
       current = r.current || ""
       if (r.root) dataRoot = r.root
       cursor = Math.min(cursor, Math.max(0, items.length - 1))
@@ -185,20 +187,52 @@ Item {
 
   ActionMenu {
     id: exportMenu
+    objectName: "profileActions"
+    width: Math.min(root.width - Style.space(16), Style.space(302))
     property var profile: ({})
+    readonly property bool remote: !!profile.source && profile.source.type === "remote"
     onClosed: if (!exportDialog.visible) root.panel.forceKeys()
     ActionMenuItem {
+      glyph: Icons.settings
+      text: MihomoI18n.t(exportMenu.remote ? "profileSubscription" : "hintProfileEditMeta")
+      onTriggered: Qt.callLater(root.openEditMeta, exportMenu.profile)
+    }
+    ActionMenuItem {
+      glyph: Icons.edit
+      text: MihomoI18n.t("profileOverridesMenu")
+      onTriggered: root.editOverrides(exportMenu.profile)
+    }
+    ActionMenuItem {
       glyph: Icons.file
+      visible: !exportMenu.remote
+      height: visible ? implicitHeight : 0
+      enabled: visible
+      text: MihomoI18n.t("profileFileMenu")
+      onTriggered: root.editFile(exportMenu.profile)
+    }
+    ActionMenuSeparator {}
+    ActionMenuItem {
+      glyph: Icons.down
       text: MihomoI18n.t("profileExportOriginal")
       hint: MihomoI18n.t("profileExportOriginalHint")
+      enabled: !root.exportingId
       onTriggered: Qt.callLater(root.chooseExport, exportMenu.profile, "original")
     }
     ActionMenuItem {
       glyph: Icons.rules
       text: MihomoI18n.t("profileExportEffective")
       hint: MihomoI18n.t("profileExportEffectiveHint")
-      enabled: !exportMenu.profile.draft
+      enabled: !exportMenu.profile.draft && !root.exportingId
       onTriggered: Qt.callLater(root.chooseExport, exportMenu.profile, "effective")
+    }
+    ActionMenuSeparator {}
+    ActionMenuItem {
+      glyph: Icons.remove
+      text: MihomoI18n.t("hintProfileDelete")
+      enabled: exportMenu.profile.id !== root.current
+      hint: enabled ? "" : MihomoI18n.t("hintActiveProfileDelete")
+      dangerous: true
+      onTriggered: root.requestDelete(exportMenu.profile)
     }
   }
 
@@ -299,7 +333,16 @@ Item {
         Txt { text: MihomoI18n.t("profilesTitle"); bold: true; font.pixelSize: Style.font.heading }
         Txt { text: MihomoI18n.t("profilesSubtitle"); dim: true; font.pixelSize: Style.font.body }
       }
-      Btn { id: globalBtn; icon: Icons.edit; text: MihomoI18n.t("globalOverrides"); tooltip: MihomoI18n.t("hintGlobalOverrides"); onClicked: root.editOverrides(null) }
+      Btn {
+        id: globalBtn
+        objectName: "globalOverridesBtn"
+        icon: Icons.edit
+        text: MihomoI18n.t("globalOverrides") + (root.globalOverrides.length > 0 ? " · " + root.globalOverrides.length : "")
+        tooltip: root.globalOverrides.length > 0
+          ? MihomoI18n.t("overridesBadgeHint").arg(root.globalOverrides.join(", "))
+          : MihomoI18n.t("hintGlobalOverrides")
+        onClicked: root.editOverrides(null)
+      }
       Item { width: Style.space(8); height: 1 }
       Btn { id: updAll; icon: Icons.refresh; text: MihomoI18n.t("updateAll"); busy: !!root.busy["*"]; onClicked: root.update(null) }
     }
@@ -331,10 +374,12 @@ Item {
     model: root.items
     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
     delegate: Rectangle {
+      id: profileDelegate
       required property var modelData
       required property int index
       readonly property bool isCurrent: modelData.id === root.current
       readonly property var u: modelData.usage
+      readonly property var activeOverrides: modelData && modelData.overrides ? modelData.overrides : []
       width: list.width - Style.space(6)
       height: col.implicitHeight + Style.space(20)
       radius: Style.cornerRadius
@@ -354,12 +399,30 @@ Item {
           Txt {
             text: modelData.name
             bold: true
-            width: Math.min(implicitWidth, Math.max(Style.space(80), parent.width - sourceChip.width - (activeChip.visible ? activeChip.width + parent.spacing : 0) - (draftChip.visible ? draftChip.width + parent.spacing : 0) - parent.spacing))
+            width: Math.min(implicitWidth, Math.max(Style.space(80), parent.width - sourceChip.width - (activeChip.visible ? activeChip.width + parent.spacing : 0) - (draftChip.visible ? draftChip.width + parent.spacing : 0) - (overrideChip.visible ? overrideChip.width + parent.spacing : 0) - parent.spacing))
             elide: Text.ElideRight
           }
           Chip { id: sourceChip; showDot: false; text: modelData.source.type === "remote" ? MihomoI18n.t("remote") : MihomoI18n.t("local") }
           Chip { id: activeChip; visible: isCurrent; dot: root.svc.green; text: MihomoI18n.t("active") }
           Chip { id: draftChip; visible: !!modelData.draft; dot: root.svc.yellow; text: MihomoI18n.t("draft") }
+          Chip {
+            id: overrideChip
+            objectName: "profileOverridesChip" + index
+            visible: activeOverrides.length > 0
+            dot: Commons.Color.accent
+            text: MihomoI18n.t("overridesBadge").arg(activeOverrides.length)
+            Hint {
+              visible: ovHover.containsMouse && !ovHover.pressed
+              text: MihomoI18n.t("overridesBadgeHint").arg(activeOverrides.join(", "))
+            }
+            MouseArea {
+              id: ovHover
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.editOverrides(modelData)
+            }
+          }
         }
         Txt {
           width: parent.width
@@ -374,31 +437,27 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(4)
         Btn { visible: !isCurrent && !modelData.draft; text: MihomoI18n.t("use"); onClicked: root.use(modelData) }
-        Btn { visible: modelData.source.type === "local"; ghost: true; icon: Icons.file; tooltip: MihomoI18n.t("hintProfileFile"); onClicked: root.editFile(modelData) }
         Btn { visible: modelData.source.type === "remote"; ghost: true; icon: Icons.refresh; tooltip: MihomoI18n.t("hintProfileUpdate"); busy: !!root.busy[modelData.id]; onClicked: root.update(modelData) }
-        Btn { objectName: "profileEditMetaBtn" + index; ghost: true; icon: Icons.settings; tooltip: MihomoI18n.t("hintProfileEditMeta"); onClicked: root.openEditMeta(modelData) }
-        Btn { ghost: true; icon: Icons.edit; tooltip: MihomoI18n.t("hintProfileOverrides"); onClicked: root.editOverrides(modelData) }
-        Btn {
-          id: downloadBtn
-          ghost: true
-          icon: Icons.down
-          tooltip: MihomoI18n.t("profileExport")
-          enabled: root.exportingId === "" || root.exportingId === modelData.id
-          busy: root.exportingId === modelData.id
-          onClicked: {
-            exportMenu.profile = modelData
-            exportMenu.popup(downloadBtn, Qt.point(downloadBtn.width - exportMenu.width, downloadBtn.height + Style.space(4)))
-          }
-        }
         Btn {
           objectName: "profileDeleteBtn" + index
-          enabled: !isCurrent
-          disabledTooltip: MihomoI18n.t("hintActiveProfileDelete")
-          ghost: root.confirmDeleteId !== modelData.id
+          visible: !isCurrent && root.confirmDeleteId === modelData.id
           icon: Icons.remove
-          text: root.confirmDeleteId === modelData.id ? MihomoI18n.t("confirmAction") : ""
-          tooltip: root.confirmDeleteId === modelData.id ? MihomoI18n.t("confirmDeleteHint") : MihomoI18n.t("hintProfileDelete")
+          text: MihomoI18n.t("confirmAction")
+          tooltip: MihomoI18n.t("confirmDeleteHint")
           onClicked: root.requestDelete(modelData)
+        }
+        Btn {
+          id: moreButton
+          objectName: "profileActionsBtn" + index
+          ghost: true
+          icon: Icons.more
+          tooltip: MihomoI18n.t("profileActions")
+          busy: root.exportingId === modelData.id
+          onClicked: {
+            root.cursor = index
+            exportMenu.profile = modelData
+            exportMenu.popup(moreButton, Qt.point(moreButton.width - exportMenu.width, moreButton.height + Style.space(4)))
+          }
         }
       }
     }

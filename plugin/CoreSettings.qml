@@ -52,7 +52,6 @@ Column {
 
   Component.onCompleted: reload()
   onVisibleChanged: if (visible) reload()
-  onSettingsChanged: if (settings) geoInterval.text = String(settings["geo-update-interval"] || 24)
   // An update or a restart shows up in the status first.
   Connections {
     target: root.svc
@@ -125,6 +124,11 @@ Column {
         text: root.info && root.info.previous ? MihomoI18n.t("coreRollback").arg(root.info.previous) : ""
         onClicked: root.call("core.rollback", "rollback", MihomoI18n.t("coreRolledBack"))
       }
+    }
+    Txt { text: MihomoI18n.t("coreProcess"); bold: true; topPadding: Style.space(8) }
+    Flow {
+      width: parent.width
+      spacing: Style.space(8)
       Btn {
         objectName: "coreStartBtn"
         visible: !root.coreRunning
@@ -192,6 +196,7 @@ Column {
     }
     Mihomo.Switch {
       id: geoSwitch
+      Accessible.name: MihomoI18n.t("geoAuto")
       objectName: "geoAutoSwitch"
       anchors.verticalCenter: parent.verticalCenter
       checked: !!root.settings && root.settings["geo-auto-update"] !== false
@@ -202,11 +207,15 @@ Column {
   Row {
     spacing: Style.space(16)
     Txt { text: MihomoI18n.t("geoInterval"); width: Style.space(200); anchors.verticalCenter: parent.verticalCenter }
-    Field {
+    NumberSetting {
       id: geoInterval
-      width: Style.space(100)
-      onAccepted: { var n = parseInt(text); if (n > 0) root.save({ "geo-update-interval": n }); input.focus = false; root.panel.forceKeys() }
-      onEscaped: { input.focus = false; root.panel.forceKeys() }
+      objectName: "geoInterval"
+      Accessible.name: MihomoI18n.t("geoInterval")
+      width: Style.space(150)
+      panel: root.panel
+      applied: root.settings ? root.settings["geo-update-interval"] : null
+      minimum: 1
+      onSubmit: function(n) { root.save({ "geo-update-interval": n }) }
     }
     Txt { text: MihomoI18n.t("enterToSave"); faint: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
   }

@@ -13,7 +13,7 @@ Rectangle {
   signal routeClicked()
   signal hideClicked()
 
-  readonly property var kinds: Object.keys(problem.kinds || {})
+  readonly property var kinds: Object.keys(problem.kinds || {}).sort(function(a, b) { return root.problem.kinds[b] - root.problem.kinds[a] })
   readonly property var apps: Object.keys(problem.apps || {})
   readonly property var route: problem.route || ({})
   readonly property bool recovered: problem.ok_since_error > 0
@@ -21,11 +21,11 @@ Rectangle {
   readonly property string label: problem.name || problem.domain_hint || problem.host || ""
   readonly property bool named: !header && label !== (problem.host || "")
   readonly property real gap: Style.space(8)
-  readonly property real kindWidth: Style.space(26)
-  readonly property real appWidth: Style.space(104)
-  readonly property real routeWidth: Style.space(132)
+  readonly property real kindWidth: Style.space(width < Style.space(680) ? 92 : 110)
+  readonly property real appWidth: Math.min(Style.space(104), width * 0.13)
+  readonly property real routeWidth: Math.min(Style.space(132), width * 0.16)
   readonly property real countWidth: Style.space(42)
-  readonly property real actionWidth: Style.space(56)
+  readonly property real actionWidth: Style.space(120)
 
   implicitHeight: Style.space(header ? 26 : (grouped ? 30 : 36))
   radius: Style.cornerRadius
@@ -71,7 +71,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.leftMargin: root.header ? 0 : Style.space(11)
         anchors.verticalCenter: parent.verticalCenter
-        width: Math.min(implicitWidth, parent.width - anchors.leftMargin - (root.named ? ipLabel.implicitWidth + Style.space(6) : 0))
+        width: Math.min(implicitWidth, parent.width - anchors.leftMargin - (root.named && ipLabel.visible ? ipLabel.implicitWidth + Style.space(6) : 0))
         text: root.header ? MihomoI18n.t("problemHost") : root.label
         bold: !root.header && !root.grouped
         faint: root.header
@@ -80,7 +80,7 @@ Rectangle {
       }
       Txt {
         id: ipLabel
-        visible: root.named
+        visible: root.named && parent.width > ipLabel.implicitWidth + Style.space(108)
         anchors.left: hostLabel.right
         anchors.leftMargin: Style.space(6)
         anchors.right: parent.right
@@ -103,13 +103,25 @@ Rectangle {
         visible: !root.header
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(4)
-        Repeater {
-          model: root.kinds.slice(0, 2)
-          Rectangle {
-            required property string modelData
-            width: Style.space(7); height: width; radius: width / 2
-            color: root.svc.kindColor(modelData)
+        Rectangle {
+          width: Style.space(6); height: width; radius: width / 2
+          anchors.verticalCenter: parent.verticalCenter
+          color: root.kinds.length ? root.svc.kindColor(root.kinds[0]) : Tone.faint
+        }
+        Txt {
+          objectName: "problemCause"
+          width: root.kindWidth - Style.space(14) - moreKinds.width
+          font.pixelSize: Style.font.bodySmall
+          text: {
+            var k = root.kinds[0]
+            if (!k) return "—"
+            return ["reset","dns_stub","dns_fail","no_route","proxy"].indexOf(k) >= 0 ? MihomoI18n.t("kindShort_" + k) : MihomoI18n.kind(k)
           }
+        }
+        Txt {
+          id: moreKinds
+          text: root.kinds.length > 1 ? "+" + (root.kinds.length - 1) : ""
+          dim: true; font.pixelSize: Style.font.bodySmall
         }
       }
       Hint {
@@ -137,7 +149,7 @@ Rectangle {
     Txt {
       visible: !root.grouped
       width: root.routeWidth; height: root.height
-      text: root.header ? MihomoI18n.t("problemRoute") : (root.route.rule ? root.route.rule + " → " : "") + (root.route.target || "—")
+      text: root.header ? MihomoI18n.t("problemRoute") : (root.route.target || "—") + (root.route.rule ? " · " + root.route.rule : "")
       faint: root.header; dim: !root.header
       font.pixelSize: root.header ? Style.font.bodySmall : Style.font.body
       Hint {
@@ -151,7 +163,7 @@ Rectangle {
       visible: root.grouped
       width: Style.space(74); height: root.height
       text: root.recovered ? MihomoI18n.t("problemOkCount").arg(root.problem.ok_since_error) : root.svc.ago(root.problem.last_seen)
-      color: root.recovered ? root.svc.green : Util.alpha(Commons.Color.popups.text, 0.42)
+      color: root.recovered ? root.svc.green : Tone.faint
       font.pixelSize: Style.font.bodySmall
       horizontalAlignment: Text.AlignRight
     }
@@ -159,7 +171,7 @@ Rectangle {
     Txt {
       width: root.countWidth; height: root.height
       text: root.header ? MihomoI18n.t("problemFailures") : "×" + (root.problem.count || 0)
-      color: root.header ? Util.alpha(Commons.Color.popups.text, 0.42) : (!root.grouped && !root.recovered ? root.svc.red : Commons.Color.popups.text)
+      color: root.header ? Tone.faint : (!root.grouped && !root.recovered ? root.svc.red : Commons.Color.popups.text)
       bold: !root.header
       font.pixelSize: root.header ? Style.font.bodySmall : Style.font.body
       horizontalAlignment: Text.AlignRight
@@ -170,15 +182,16 @@ Rectangle {
       width: root.grouped ? Style.space(24) : root.actionWidth
       height: root.height
       Txt {
-        visible: !root.header && !root.grouped && !root.selected
+        visible: !root.header && !root.grouped
         anchors.fill: parent
+        anchors.rightMargin: Style.space(58)
         text: root.recovered ? Icons.check + " " + MihomoI18n.t("problemOk") : root.svc.ago(root.problem.last_seen)
-        color: root.recovered ? root.svc.green : Util.alpha(Commons.Color.popups.text, 0.42)
+        color: root.recovered ? root.svc.green : Tone.faint
         font.pixelSize: Style.font.bodySmall
         horizontalAlignment: Text.AlignRight
       }
       Row {
-        visible: !root.header && (root.grouped || root.selected)
+        visible: !root.header && (root.grouped || root.selected || rowHover.hovered)
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(4)

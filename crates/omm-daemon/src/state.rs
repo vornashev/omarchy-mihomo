@@ -40,6 +40,8 @@ pub struct State {
     pub sites: Mutex<crate::sites::Sites>,
     /// Latest notices, newest last, one per key.
     notices: Mutex<VecDeque<Notice>>,
+    /// Timestamp of the last time the user opened the in-panel inbox.
+    notices_seen_at: Mutex<i64>,
 }
 
 /// Something worth a desktop notification. Clients render the text; the
@@ -52,6 +54,9 @@ pub struct Notice {
     pub urgency: &'static str,
     pub data: serde_json::Value,
     pub at: i64,
+    /// Recorded in the in-panel inbox without popping a desktop toast.
+    #[serde(default)]
+    pub silent: bool,
 }
 
 const MAX_NOTICES: usize = 50;
@@ -105,29 +110,55 @@ impl State {
             updates: Mutex::new(updates),
             sites: Mutex::new(sites),
             notices: Mutex::default(),
+            notices_seen_at: Mutex::new(0),
         }
     }
 
     /// Publish a notice unless the user switched its category off.
     pub fn notify(&self, key: &str, kind: &str, urgency: &'static str, data: serde_json::Value) {
-        let on = {
+        self.notify_opts(key, kind, urgency, data, false);
+    }
+
+    /// Record a notice in the in-panel inbox without popping a desktop toast.
+    pub fn notify_silent(&self, key: &str, kind: &str, urgency: &'static str, data: serde_json::Value) {
+        self.notify_opts(key, kind, urgency, data, true);
+    }
+
+    fn notify_opts(&self, key: &str, kind: &str, urgency: &'static str, data: serde_json::Value, force_silent: bool) {
+        let now = crate::problems::now_ms();
+        let (on, muted) = {
             let n = &self.autofix.lock().unwrap().settings.notify;
-            match kind {
-                "autofix" => n.autofix,
+            let on = match kind {
+                "autofix" | "autofix_batch" => n.autofix,
                 "core_down" | "core_up" => n.core,
                 "dead_group" | "group_alive" => n.dead_group,
+                "dead_groups" | "groups_alive" => {
+                    let has_strict = data
+                        .get("strict")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|a| !a.is_empty());
+                    n.dead_group || (has_strict && n.strict)
+                }
                 "strict_down" | "strict_up" => n.strict,
                 "subscription" | "subscription_quota" | "subscription_expiry" => n.subscription,
                 "orphans" => n.orphans,
                 "traffic_spike" | "traffic_route" => n.traffic,
                 "core_update" => n.updates,
                 _ => true,
-            }
+            };
+            (on, n.is_muted(now))
         };
         if !on {
             return;
         }
-        let notice = Notice { key: key.into(), kind: kind.into(), urgency, data, at: crate::problems::now_ms() };
+        let notice = Notice {
+            key: key.into(),
+            kind: kind.into(),
+            urgency,
+            data,
+            at: now,
+            silent: force_silent || muted,
+        };
         {
             let mut list = self.notices.lock().unwrap();
             list.retain(|n| n.key != key);
@@ -141,6 +172,37 @@ impl State {
 
     pub fn notice(&self, key: &str) -> Option<Notice> {
         self.notices.lock().unwrap().iter().find(|n| n.key == key).cloned()
+    }
+
+    /// Stored notices, newest first.
+    pub fn notices_list(&self) -> Vec<Notice> {
+        self.notices.lock().unwrap().iter().rev().cloned().collect()
+    }
+
+    pub fn notices_seen_at(&self) -> i64 {
+        *self.notices_seen_at.lock().unwrap()
+    }
+
+    pub fn notices_unread(&self) -> usize {
+        let seen = self.notices_seen_at();
+        self.notices.lock().unwrap().iter().filter(|n| n.at > seen).count()
+    }
+
+    pub fn mark_notices_seen(&self, now: i64) -> i64 {
+        let mut seen = self.notices_seen_at.lock().unwrap();
+        if now > *seen {
+            *seen = now;
+        }
+        *seen
+    }
+
+    pub fn clear_notices(&self) {
+        self.notices.lock().unwrap().clear();
+        let mut seen = self.notices_seen_at.lock().unwrap();
+        let now = crate::problems::now_ms();
+        if now > *seen {
+            *seen = now;
+        }
     }
 
     pub fn status(&self) -> Status {
@@ -210,6 +272,11 @@ impl State {
 
     /// Store new core state; announce it only when something changed.
     pub fn set_core_status(&self, core: CoreStatus) {
+        let active = core.running && core.mode.as_deref() == Some("rule");
+        let trials = self.autofix.lock().unwrap().set_rules_active(active, crate::problems::now_ms());
+        for trial in trials {
+            self.publish(topic::AUTOFIX, &trial);
+        }
         let changed = self.status.send_if_modified(|s| {
             if s.core == core {
                 return false;
@@ -340,7 +407,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn operation_progress_survives_probes_and_old_completion() {
+    fn bypass_modes_do_not_trigger_autofix() {
+        let (_dir, state) = test_state();
+        let line = omm_problems::parse::parse("[TCP] dial DIRECT (match Match/) 198.18.0.1:38164(firefox, uid=1000) --> example.org:443 error: dial tcp 1.2.3.4:443: i/o timeout").unwrap();
+        for mode in ["global", "direct", "rule"] {
+            state.set_core_status(CoreStatus { running: true, mode: Some(mode.into()), ..Default::default() });
+            let mut engine = state.autofix.lock().unwrap();
+            assert!(engine.observe(&line, 0).is_none());
+            assert!(engine.observe(&line, 20_000).is_none());
+            assert_eq!(engine.observe(&line, 40_000).is_some(), mode == "rule", "{mode}");
+        }
+    }
+
+    fn test_state() -> (tempfile::TempDir, State) {
         let dir = tempfile::tempdir().unwrap();
         let paths = omm_config::paths::Paths::new(dir.path());
         paths.ensure().unwrap();
@@ -350,6 +429,12 @@ mod tests {
             omm_problems::Collector::open(&dir.path().join("state.db")).unwrap(),
             crate::system_proxy::Manager::open(dir.path().join("proxy.json")).unwrap(),
         );
+        (dir, state)
+    }
+
+    #[test]
+    fn operation_progress_survives_probes_and_old_completion() {
+        let (_dir, state) = test_state();
         let older = state.begin_operation("starting", "");
         let download = state.begin_operation("downloading", "v1.19.32");
         download.progress(14, Some(22));
@@ -365,5 +450,44 @@ mod tests {
             let _failed = state.begin_operation("applying", "Config.yml");
         }
         assert!(state.status().core_operation.is_none());
+    }
+
+    #[test]
+    fn notices_mute_silent_unread_and_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = omm_config::paths::Paths::new(dir.path());
+        paths.ensure().unwrap();
+        let state = State::new(
+            mihomo_api::Client::new(dir.path().join("core.sock")),
+            crate::config::Manager::open(paths, None).unwrap(),
+            omm_problems::Collector::open(&dir.path().join("state.db")).unwrap(),
+            crate::system_proxy::Manager::open(dir.path().join("proxy.json")).unwrap(),
+        );
+
+        state.notify("core", "core_down", "critical", serde_json::json!({}));
+        state.notify_silent("autofix:a.com", "autofix", "low", serde_json::json!({ "host": "a.com" }));
+        let list = state.notices_list();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].key, "autofix:a.com", "newest first");
+        assert!(list[0].silent);
+        assert!(!list[1].silent);
+        assert_eq!(state.notices_unread(), 2);
+
+        // Mute indefinitely: even regular notify is stored as silent.
+        state.autofix.lock().unwrap().settings.notify.muted_until = Some(0);
+        state.notify("groups:down", "dead_groups", "normal", serde_json::json!({}));
+        assert!(state.notice("groups:down").unwrap().silent);
+
+        // Expired mute restores audible toasts.
+        state.autofix.lock().unwrap().settings.notify.muted_until = Some(1);
+        state.notify("groups:down", "groups_alive", "low", serde_json::json!({}));
+        assert!(!state.notice("groups:down").unwrap().silent);
+
+        let seen = state.mark_notices_seen(crate::problems::now_ms() + 1000);
+        assert!(seen > 0);
+        assert_eq!(state.notices_unread(), 0);
+
+        state.clear_notices();
+        assert!(state.notices_list().is_empty());
     }
 }

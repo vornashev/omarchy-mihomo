@@ -13,6 +13,13 @@ Item {
   property string inputText: ""
   property string filePath: ""
   property var rows: []
+  property bool issuesOnly: false
+  readonly property var replacements: selectedRows.filter(r => r.action === "replace").map(r => r.original)
+  readonly property string totals: MihomoI18n.t("importTotals").arg(selectedRows.length - replacements.length)
+    .arg(replacements.length).arg(rows.length - selectedRows.length)
+  function hasIssue(r) {
+    return !!r.error || !r.definition || !!(r.warnings && r.warnings.length) || (metadata.targets || []).indexOf(r.original) >= 0
+  }
   property var memberOf: []
   property string error: ""
   property bool busy: false
@@ -96,6 +103,7 @@ Item {
         error = e.message;
         return;
       }
+      issuesOnly = false;
       rows = Models.imported(r, metadata.targets || []);
       parsed = true;
       if (advance)
@@ -103,9 +111,7 @@ Item {
     });
   }
   function commit() {
-    var selected = rows.filter(function (r) {
-      return r.selected && r.definition && r.action !== "skip";
-    });
+    var selected = selectedRows;
     if (!selected.length) {
       error = MihomoI18n.t("proxySelectNodes");
       return;
@@ -128,11 +134,7 @@ Item {
       profile_id: metadata.profile_id,
       revision: metadata.revision,
       items: items,
-      replace: selected.filter(function (r) {
-        return r.action === "replace";
-      }).map(function (r) {
-        return r.original;
-      }),
+      replace: replacements,
       member_of: memberOf,
       new_group: createGroup ? newGroup.trim() : null
     }, function (r, e) {
@@ -285,7 +287,7 @@ Item {
                 }, function (_, i) {
                   return i + 1;
                 }).join("\n")
-                color: Commons.Color.muted
+                color: Tone.faint
                 font: inputArea.font
               }
               selectByMouse: true
@@ -374,12 +376,19 @@ Item {
           wrapMode: Text.Wrap
           dim: true
         }
+        Txt { width: parent.width; text: root.totals; wrapMode: Text.Wrap; bold: true }
+        ProxyCheck {
+          text: MihomoI18n.t("importIssues") + " · " + root.rows.filter(r => root.hasIssue(r)).length
+          checked: root.issuesOnly
+          onToggled: root.issuesOnly = checked
+        }
         Repeater {
           model: root.rows.length
           Rectangle {
             id: entry
             required property int index
             readonly property var row: root.rows[index]
+            visible: !root.issuesOnly || root.hasIssue(row)
             width: parent.width
             height: entryBody.implicitHeight + Style.space(16)
             radius: Style.cornerRadius
@@ -503,6 +512,14 @@ Item {
               wrapMode: Text.Wrap
               dim: true
               font.pixelSize: Style.font.body
+            }
+            Txt { width: parent.width; text: root.totals; wrapMode: Text.Wrap; bold: true }
+            Txt {
+              visible: root.replacements.length > 0
+              width: parent.width
+              text: MihomoI18n.t("importReplaceNames").arg(root.replacements.join(", "))
+              wrapMode: Text.Wrap
+              color: Commons.Color.urgent
             }
             Repeater {
               model: root.memberOf

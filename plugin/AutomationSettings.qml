@@ -3,6 +3,7 @@ import QtQuick.Controls
 import qs.Commons
 import "." as Mihomo
 import qs.Commons as Commons
+import "Notices.js" as Notices
 
 // Settings → Automation (autofix, groups) and Settings → Notifications.
 Item {
@@ -38,8 +39,6 @@ Item {
 
   function sync() {
     if (!a) return
-    failuresField.text = String(a.failures)
-    windowField.text = String(a.window_min)
     ignoreField.text = (a.ignore || []).join(", ")
   }
 
@@ -51,6 +50,7 @@ Item {
 
   component Label: Txt {
     width: Style.space(190)
+    wrapMode: Text.Wrap
     anchors.verticalCenter: parent.verticalCenter
   }
   component Caption: Txt {
@@ -83,6 +83,7 @@ Item {
         }
         Mihomo.Switch {
           id: enableSwitch
+          Accessible.name: MihomoI18n.t("autoEnable")
           anchors.verticalCenter: parent.verticalCenter
           checked: root.on
           onToggled: root.save({ autofix: !root.a.autofix })
@@ -108,18 +109,28 @@ Item {
         Row {
           spacing: Style.space(10)
           Label { text: MihomoI18n.t("autoThreshold") }
-          Field {
+          NumberSetting {
             id: failuresField
-            width: Style.space(48)
-            onAccepted: { var n = parseInt(text); if (n > 0) root.save({ failures: n }); input.focus = false; root.panel.forceKeys() }
-            onEscaped: { root.sync(); input.focus = false; root.panel.forceKeys() }
+            objectName: "failuresField"
+            Accessible.name: MihomoI18n.t("autoThreshold")
+            width: Style.space(82)
+            panel: root.panel
+            applied: root.a ? root.a["failures"] : null
+            minimum: 1
+            maximum: 50
+            onSubmit: function(n) { root.save({ "failures": n }) }
           }
           Txt { text: MihomoI18n.t("autoFailuresIn"); dim: true; anchors.verticalCenter: parent.verticalCenter }
-          Field {
+          NumberSetting {
             id: windowField
-            width: Style.space(48)
-            onAccepted: { var n = parseInt(text); if (n > 0) root.save({ window_min: n }); input.focus = false; root.panel.forceKeys() }
-            onEscaped: { root.sync(); input.focus = false; root.panel.forceKeys() }
+            objectName: "windowField"
+            Accessible.name: MihomoI18n.t("autoMinutes")
+            width: Style.space(82)
+            panel: root.panel
+            applied: root.a ? root.a["window_min"] : null
+            minimum: 1
+            maximum: 120
+            onSubmit: function(n) { root.save({ "window_min": n }) }
           }
           Txt { text: MihomoI18n.t("autoMinutes") + " · " + MihomoI18n.t("autoThresholdHint"); faint: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
         }
@@ -184,12 +195,20 @@ Item {
                 required property string modelData
                 readonly property bool strict: !!root.a && (root.a.strict_groups || []).indexOf(modelData) !== -1
                 objectName: "strict_" + modelData
+                activeFocusOnTab: true
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: MihomoI18n.t("autoStrict") + " " + modelData
+                Accessible.checkable: true
+                Accessible.checked: strict
+                Accessible.onPressAction: root.toggleIn("strict_groups", modelData)
+                Keys.onSpacePressed: root.toggleIn("strict_groups", modelData)
+                Keys.onReturnPressed: root.toggleIn("strict_groups", modelData)
                 implicitWidth: strictRow.implicitWidth + Style.space(16)
                 implicitHeight: strictRow.implicitHeight + Style.space(6)
                 radius: Style.cornerRadius
                 color: strict ? Util.alpha(root.svc.yellow, 0.12) : Util.alpha(Commons.Color.popups.text, 0.04)
                 border.width: 1
-                border.color: strict ? root.svc.yellow : Util.alpha(Commons.Color.popups.text, 0.15)
+                border.color: activeFocus ? Tone.focusRing : strict ? root.svc.yellow : Util.alpha(Commons.Color.popups.text, 0.15)
                 Row {
                   id: strictRow
                   anchors.centerIn: parent
@@ -220,9 +239,18 @@ Item {
               required property string modelData
               readonly property bool excluded: !!root.a && (root.a.exclude_groups || []).indexOf(modelData) !== -1
               objectName: "exclude_" + modelData
+              activeFocusOnTab: true
+              Accessible.role: Accessible.CheckBox
+              Accessible.name: MihomoI18n.t("autoExclude") + " " + modelData
+              Accessible.checkable: true
+              Accessible.checked: excluded
+              Accessible.onPressAction: root.toggleIn("exclude_groups", modelData)
+              Keys.onSpacePressed: root.toggleIn("exclude_groups", modelData)
+              Keys.onReturnPressed: root.toggleIn("exclude_groups", modelData)
+              border.color: activeFocus ? Tone.focusRing : Util.alpha(Commons.Color.popups.text, 0.15)
               text: modelData
               dot: excluded ? Commons.Color.muted : root.svc.green
-              opacity: excluded ? 0.55 : 1
+              opacity: excluded && !activeFocus ? 0.75 : 1
               MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.toggleIn("exclude_groups", parent.modelData) }
             }
           }
@@ -239,6 +267,7 @@ Item {
         Field {
           id: ignoreField
           width: parent.width - Style.space(202)
+          dirty: text !== ((root.a && root.a.ignore) || []).join(", ")
           placeholder: MihomoI18n.t("autoIgnoreHint")
           onAccepted: {
             var list = text.split(",").map(function(x) { return x.trim() }).filter(function(x) { return x !== "" })
@@ -261,6 +290,7 @@ Item {
         }
         Mihomo.Switch {
           id: probeSwitch
+          Accessible.name: MihomoI18n.t("probeNodes")
           objectName: "probeNodesSwitch"
           anchors.verticalCenter: parent.verticalCenter
           checked: !!root.a && root.a.probe_nodes !== false
@@ -276,10 +306,96 @@ Item {
       width: parent.width - Style.space(6)
       spacing: Style.space(14)
 
+      readonly property var nObj: root.a && root.a.notify ? root.a.notify : ({})
+      readonly property string activePreset: Notices.detectPreset(nObj)
+      readonly property bool isMuted: Notices.isMuted(nObj)
+      readonly property string muteKey: {
+        if (!isMuted) return "off"
+        if (nObj.muted_until === 0) return "forever"
+        return (nObj.muted_until - Date.now()) > 90 * 60000 ? "4h" : "1h"
+      }
+
+      function applyMute(key) {
+        var params = key === "off" ? { off: true }
+          : (key === "1h" ? { minutes: 60 }
+          : (key === "4h" ? { minutes: 240 } : { minutes: 0 }))
+        root.svc.request("notices.mute", params, function(r, err) {
+          if (err) { root.panel.notify(err.message); return }
+          if (r && r.notify) root.svc.automation = r
+          if (root.svc.muteClock !== undefined) root.svc.muteClock = Date.now()
+          root.panel.notify(MihomoI18n.t("settingsSaved"))
+        }, true)
+      }
+
+      function applyPreset(key) {
+        var next = Notices.presetValues(key, nObj)
+        if (next) root.save({ notify: next })
+      }
+
+      Caption { text: MihomoI18n.t("notifQuietSection") }
+
       Row {
-        spacing: Style.space(8)
+        width: parent.width
+        spacing: Style.space(12)
+        Column {
+          width: Style.space(190)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(2)
+          Txt {
+            text: notifyCol.isMuted ? Icons.bellOff + "  " + MihomoI18n.t("notifMuted") : Icons.bell + "  " + MihomoI18n.t("notifActive")
+            color: notifyCol.isMuted ? root.svc.yellow : Commons.Color.popups.text
+            bold: notifyCol.isMuted
+          }
+          Txt {
+            width: parent.width
+            text: !notifyCol.isMuted ? MihomoI18n.t("notifQuietHint")
+              : (notifyCol.nObj.muted_until === 0 ? MihomoI18n.t("notifMutedForever")
+                : MihomoI18n.t("notifMutedUntil").arg(root.svc.clock(notifyCol.nObj.muted_until)))
+            faint: true; font.pixelSize: Style.font.bodySmall; wrapMode: Text.Wrap
+          }
+        }
+        Seg {
+          objectName: "notifyMuteSeg"
+          anchors.verticalCenter: parent.verticalCenter
+          current: notifyCol.muteKey
+          model: [
+            { key: "off", label: MihomoI18n.t("muteOff") },
+            { key: "1h", label: MihomoI18n.t("mute1h") },
+            { key: "4h", label: MihomoI18n.t("mute4h") },
+            { key: "forever", label: MihomoI18n.t("muteForever") }
+          ]
+          onPicked: function(k) { notifyCol.applyMute(k) }
+        }
+      }
+
+      Rectangle { width: parent.width; height: 1; color: Util.alpha(Commons.Color.popups.text, 0.12) }
+
+      Column {
+        width: parent.width
+        spacing: Style.space(6)
+        Row {
+          spacing: Style.space(12)
+          Label { text: MihomoI18n.t("notifPreset") }
+          Seg {
+            objectName: "notifyPresetSeg"
+            current: notifyCol.activePreset
+            model: ["critical", "balanced", "detailed", "off"].map(function(k) { return { key: k, label: MihomoI18n.t("preset_" + k) } })
+            onPicked: function(k) { notifyCol.applyPreset(k) }
+          }
+        }
+        Txt {
+          x: Style.space(202)
+          width: parent.width - x
+          text: notifyCol.activePreset ? MihomoI18n.t("presetHint_" + notifyCol.activePreset) : MihomoI18n.t("presetHint_custom")
+          faint: true; font.pixelSize: Style.font.bodySmall; wrapMode: Text.Wrap
+        }
+      }
+
+      Column {
+        width: parent.width
+        spacing: Style.space(4)
         Caption { text: MihomoI18n.t("notifSection") }
-        Txt { text: MihomoI18n.t("notifSectionHint"); faint: true; font.pixelSize: Style.font.bodySmall }
+        Txt { width: parent.width; wrapMode: Text.Wrap; text: MihomoI18n.t("notifSectionHint"); faint: true; font.pixelSize: Style.font.bodySmall }
       }
 
       Grid {
@@ -288,11 +404,33 @@ Item {
         columnSpacing: Style.space(24)
         rowSpacing: Style.space(12)
         Repeater {
-          model: ["core", "strict", "dead_group", "subscription", "orphans", "autofix", "saved", "traffic", "updates"]
+          model: ["core", "strict", "dead_group", "subscription", "orphans", "autofix", "verbose_autofix", "saved", "traffic", "updates"]
           Item {
             id: notifyItem
             required property string modelData
-            readonly property bool on: !!root.a && !!root.a.notify && root.a.notify[modelData] !== false
+            objectName: "notify_" + modelData
+            activeFocusOnTab: true
+            Accessible.role: Accessible.CheckBox
+            Accessible.name: MihomoI18n.t("notify_" + modelData)
+            Accessible.checkable: true
+            Accessible.checked: on
+            Accessible.onPressAction: toggle()
+            Keys.onReturnPressed: toggle()
+            Keys.onSpacePressed: toggle()
+            function toggle() {
+              var n = Object.assign({}, root.a.notify || {})
+              n[modelData] = !on
+              root.save({ notify: n })
+            }
+            Rectangle {
+              visible: notifyItem.activeFocus
+              anchors.fill: parent
+              anchors.margins: -Style.space(3)
+              radius: Style.cornerRadius
+              border.color: Tone.focusRing
+              color: "transparent"
+            }
+            readonly property bool on: !!root.a && !!root.a.notify && (root.a.notify[modelData] === undefined ? !!Notices.PRESETS.balanced[modelData] : !!root.a.notify[modelData])
             width: (notifyCol.width - Style.space(24)) / 2
             height: notifyRow.implicitHeight
             Row {
@@ -311,17 +449,13 @@ Item {
                 width: parent.width - Style.space(22)
                 spacing: Style.space(1)
                 Txt { width: parent.width; text: MihomoI18n.t("notify_" + notifyItem.modelData); dim: !notifyItem.on; font.pixelSize: Style.font.body }
-                Txt { width: parent.width; text: MihomoI18n.t("notifyHint_" + notifyItem.modelData); faint: true; font.pixelSize: Style.font.bodySmall }
+                Txt { width: parent.width; text: MihomoI18n.t("notifyHint_" + notifyItem.modelData); faint: true; font.pixelSize: Style.font.bodySmall; wrapMode: Text.Wrap }
               }
             }
             MouseArea {
               anchors.fill: parent
               cursorShape: Qt.PointingHandCursor
-              onClicked: {
-                var n = Object.assign({}, root.a.notify || {})
-                n[notifyItem.modelData] = !notifyItem.on
-                root.save({ notify: n })
-              }
+              onClicked: notifyItem.toggle()
             }
           }
         }

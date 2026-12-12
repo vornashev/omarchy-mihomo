@@ -18,6 +18,7 @@ Item {
   readonly property var groupRules: group ? ProblemModels.groupScopes(group) : []
 
   property var scopes: []
+  property bool targetFocus: false
   property int scopeIndex: 0
   property var targets: []
   property string target: ""
@@ -37,11 +38,28 @@ Item {
     return k.dns_stub ? "stub" : (k.dns_fail ? "fail" : "")
   }
   readonly property string dnsDomain: problem ? (problem.domain_hint || problem.name || problem.host) : ""
+  property bool overrideDns: false
+  property string dnsServer: ""
+  property bool loadingDns: false
+  readonly property bool dnsFirst: dnsKind !== "" && !overrideDns
+  function loadDns() {
+    loadingDns = true
+    svc.request("dns.get", null, function(r, err) {
+      loadingDns = false
+      dnsServer = r && r.doh || ""
+      if (err) panel.notify(err.message)
+    })
+  }
   function addDnsPolicy() {
-    svc.request("dns.policy_add", { domain: dnsDomain }, function(r, err) {
+    if (!dnsFirst || saving || loadingDns) return
+    if (!dnsServer) { loadDns(); return }
+    saving = true
+    svc.request("dns.policy_add", { domain: dnsDomain, server: dnsServer }, function(r, err) {
+      saving = false
       if (err) { panel.notify(err.message); return }
       var p = (r.settings.policy || []).filter(function(x) { return x.domain === "+." + root.dnsDomain })[0]
       panel.notify(MihomoI18n.t("dnsPolicyAdded").arg("+." + root.dnsDomain).arg(p ? p.server : r.doh))
+      panel.showPage("problems")
     }, true)
   }
 
@@ -135,23 +153,30 @@ Item {
     })
   }
 
+  property int previewSerial: 0
+  property int reconnects: -1
   function refreshPreview() {
-    if (!scope || !target) return
+    var serial = ++previewSerial
+    reconnects = -1
+    preview = ""
+    if (dnsFirst || !scope || !target) return
     if (group) {
       preview = groupRules.map(function(r) { return MihomoI18n.matchKind(r.kind) + " " + r.value + " → " + target }).join("\n")
       existing = null
       return
     }
     svc.request("rules.preview", { kind: scope.kind, value: scope.value, target: target }, function(r, err) {
+      if (serial !== previewSerial) return
       if (err) { preview = ""; error = err.message; return }
       error = ""
+      reconnects = r.coverage && !r.coverage.unknown ? r.coverage.connections || 0 : -1
       preview = r.line
       existing = r.existing
     })
   }
 
   function save() {
-    if (!scope || !target || saving) return
+    if (dnsFirst || !scope || !target || saving) return
     saving = true
     var res = results[target]
     var test = res ? { target: target, ok: !!res.ok, delay: res.delay || null, error: res.error || null, at: Date.now() } : null
@@ -171,18 +196,20 @@ Item {
   }
 
   function move(dx, dy) {
-    if (dx !== 0) { if (scopes.length > 0) scopeIndex = Math.max(0, Math.min(scopes.length - 1, scopeIndex + dx)); return }
+    if (dnsFirst) return
+    targetFocus = dx !== 0
+    if (dy !== 0) { if (scopes.length > 0) scopeIndex = Math.max(0, Math.min(scopes.length - 1, scopeIndex + dy)); return }
     if (targets.length === 0) return
-    cursor = Math.max(0, Math.min(targets.length - 1, cursor + dy))
+    cursor = Math.max(0, Math.min(targets.length - 1, cursor + dx))
     target = targets[cursor].name
     targetList.positionViewAtIndex(cursor, ListView.Contain)
   }
-  function activate() { save() }
-  function textKey(t) { if (t === "t") testSelected(); else if (t === "T") testAll() }
+  function activate() { if (dnsFirst) addDnsPolicy(); else save() }
+  function textKey(t) { if (dnsFirst) return; if (t === "t") testSelected(); else if (t === "T") testAll() }
 
   onScopeChanged: refreshPreview()
   onTargetChanged: refreshPreview()
-  Component.onCompleted: { buildScopes(); loadTargets() }
+  Component.onCompleted: { buildScopes(); if (dnsFirst) loadDns(); else loadTargets() }
 
   Column {
     id: top
@@ -242,8 +269,13 @@ Item {
       tone: "warn"
       toneColor: root.svc.yellow
       text: root.dnsKind === "stub" ? MihomoI18n.t("dnsStubTitle") + ". " + MihomoI18n.t("dnsStubBody") : MihomoI18n.t("dnsFailTitle") + ". " + MihomoI18n.t("dnsFailBody")
-      action: MihomoI18n.t("dnsUseDoh").arg(root.dnsDomain)
-      onActionClicked: root.addDnsPolicy()
+    }
+    Txt {
+      visible: root.dnsFirst
+      width: parent.width
+      wrapMode: Text.Wrap
+      bold: true
+      text: "+." + root.dnsDomain + " → " + (root.loadingDns ? "…" : root.dnsServer || "—")
     }
 
     Banner {
@@ -262,8 +294,9 @@ Item {
       ScrollBar.vertical: ScrollBar {}
     }
 
-    Txt { text: MihomoI18n.t("scopeLabel"); faint: true; bold: true; font.pixelSize: Style.font.bodySmall; font.letterSpacing: 1 }
+    Txt { visible: !root.dnsFirst; text: MihomoI18n.t("scopeLabel"); faint: true; bold: true; font.pixelSize: Style.font.bodySmall; font.letterSpacing: 1 }
     Row {
+      visible: !root.dnsFirst
       width: parent.width
       spacing: Style.space(8)
       Repeater {
@@ -276,8 +309,8 @@ Item {
           height: Style.space(58)
           radius: Style.cornerRadius
           color: on ? Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent) : Util.alpha(Commons.Color.popups.text, 0.04)
-          border.width: 1
-          border.color: on ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.15)
+          border.width: on && !root.targetFocus ? 2 : 1
+          border.color: on ? Tone.focusRing : Util.alpha(Commons.Color.popups.text, 0.15)
           Rectangle {
             id: radio
             anchors.left: parent.left; anchors.leftMargin: Style.space(12)
@@ -296,12 +329,13 @@ Item {
             Txt { width: parent.width; text: modelData.title; bold: true }
             Txt { width: parent.width; text: modelData.sub; dim: true; font.pixelSize: Style.font.bodySmall }
           }
-          MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.scopeIndex = index }
+          MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { root.targetFocus = false; root.scopeIndex = index } }
         }
       }
     }
 
     Row {
+      visible: !root.dnsFirst
       spacing: Style.space(8)
       Txt { text: MihomoI18n.t("targetLabel"); faint: true; bold: true; font.pixelSize: Style.font.bodySmall; font.letterSpacing: 1 }
       Txt { text: MihomoI18n.t("targetHint"); faint: true; font.pixelSize: Style.font.bodySmall }
@@ -310,6 +344,7 @@ Item {
 
   ListView {
     id: targetList
+    visible: !root.dnsFirst
     anchors.top: top.bottom
     anchors.topMargin: Style.space(6)
     anchors.left: parent.left
@@ -326,6 +361,8 @@ Item {
       required property int index
       readonly property bool on: modelData.name === root.target
       readonly property var res: root.results[modelData.name]
+      border.width: on && root.targetFocus ? 2 : 0
+      border.color: Tone.focusRing
       width: targetList.width - Style.space(6)
       height: Style.space(32)
       radius: Style.cornerRadius
@@ -345,12 +382,12 @@ Item {
         spacing: Style.space(8)
         Txt {
           text: !res ? (root.testing ? "…" : "—") : (res.ok ? res.delay + " " + MihomoI18n.t("ms") : (res.error === "timeout" ? MihomoI18n.t("timeout") : MihomoI18n.t("failed")))
-          color: !res ? Util.alpha(Commons.Color.popups.text, 0.42) : (res.ok ? (res.delay < 400 ? root.svc.green : root.svc.yellow) : root.svc.red)
+          color: !res ? Tone.faint : (res.ok ? (res.delay < 400 ? root.svc.green : root.svc.yellow) : root.svc.red)
           font.pixelSize: Style.font.body
         }
         Txt { visible: parent.parent.on; text: Icons.check; color: Commons.Color.accent }
       }
-      MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.target = modelData.name; root.cursor = index } }
+      MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.targetFocus = true; root.target = modelData.name; root.cursor = index } }
     }
   }
 
@@ -377,25 +414,40 @@ Item {
       }
     }
 
-    Flickable {
+    RoutePreview {
       visible: root.preview !== ""
       width: parent.width
-      height: Math.min(Style.space(60), previewText.implicitHeight)
-      contentHeight: previewText.implicitHeight
-      clip: true
-      Txt {
-        id: previewText
-        width: parent.width
-        text: root.preview + "   " + (root.existing && !root.rule ? MihomoI18n.t("replacesExisting").arg(root.existing.target) : MihomoI18n.t("abovePreview"))
-        dim: true
-        font.pixelSize: Style.font.bodySmall
+      svc: root.svc
+      line: root.preview
+      details: root.existing && !root.rule ? MihomoI18n.t("replacesExisting").arg(root.existing.target) : MihomoI18n.t("abovePreview")
+      reconnects: root.reconnects
+    }
+
+    Flow {
+      visible: root.dnsFirst
+      width: parent.width
+      spacing: Style.space(8)
+      layoutDirection: Qt.RightToLeft
+      Btn {
+        objectName: "applyDns"
+        primary: true
+        text: MihomoI18n.t(root.dnsServer || root.loadingDns ? "dnsApply" : "dnsRetry")
+        busy: root.saving || root.loadingDns
+        onClicked: root.addDnsPolicy()
       }
-      ScrollBar.vertical: ScrollBar {}
+      Btn {
+        objectName: "routeInstead"
+        text: MihomoI18n.t("dnsRouteInstead")
+        enabled: !root.saving
+        onClicked: { root.overrideDns = true; root.loadTargets() }
+      }
+      Btn { text: MihomoI18n.t("cancel"); onClicked: root.panel.showPage("problems") }
     }
 
     Row {
       width: parent.width
       spacing: Style.space(8)
+      visible: !root.dnsFirst
       layoutDirection: Qt.RightToLeft
       Btn { primary: true; icon: Icons.check; text: MihomoI18n.t("saveApply"); busy: root.saving; enabled: root.scope !== null && root.target !== ""; onClicked: root.save() }
       Btn { icon: Icons.test; text: MihomoI18n.t("check"); busy: root.testing; onClicked: root.testSelected() }
@@ -403,7 +455,7 @@ Item {
       Txt {
         width: parent.width - Style.space(400)
         anchors.verticalCenter: parent.verticalCenter
-        text: MihomoI18n.t("manualOnly")
+        text: MihomoI18n.t("routeArrows")
         faint: true; font.pixelSize: Style.font.bodySmall; horizontalAlignment: Text.AlignLeft
       }
     }

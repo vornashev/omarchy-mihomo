@@ -1,3 +1,4 @@
+singleton Tone 1.0 Tone.qml
 singleton Icons 1.0 Icons.qml
 singleton MihomoI18n 1.0 MihomoI18n.qml
 Switch 1.0 Switch.qml
@@ -24,8 +25,10 @@ ProblemRow 1.0 ProblemRow.qml
 DnsSettings 1.0 DnsSettings.qml
 ProxyPeers 1.0 ProxyPeers.qml
 NoticePage 1.0 NoticePage.qml
+NoticesPage 1.0 NoticesPage.qml
 CompactPage 1.0 CompactPage.qml
 Panel 1.0 Panel.qml
+RoutingMode 1.0 RoutingMode.qml
 Seg 1.0 Seg.qml
 ProblemsPage 1.0 ProblemsPage.qml
 ConnectionsPage 1.0 ConnectionsPage.qml
@@ -57,7 +60,9 @@ ProxyGroupHealth 1.0 ProxyGroupHealth.qml
 ProxyGroupMembers 1.0 ProxyGroupMembers.qml
 ProxyNodeForm 1.0 ProxyNodeForm.qml
 ProxyProvider 1.0 ProxyProvider.qml
+ProxyProvidersPanel 1.0 ProxyProvidersPanel.qml
 RuleSetsPanel 1.0 RuleSetsPanel.qml
+CoreRulesPanel 1.0 CoreRulesPanel.qml
 ProxyImport 1.0 ProxyImport.qml
 SettingsPage 1.0 SettingsPage.qml
 RuleEditor 1.0 RuleEditor.qml
@@ -77,3 +82,8 @@ Txt 1.0 Txt.qml
 SiteCard 1.0 SiteCard.qml
 SiteDialog 1.0 SiteDialog.qml
 SitesPage 1.0 SitesPage.qml
+ListSelection 1.0 ListSelection.qml
+ListMessage 1.0 ListMessage.qml
+NumberSetting 1.0 NumberSetting.qml
+RoutePreview 1.0 RoutePreview.qml
+ProviderField 1.0 ProviderField.qml

@@ -49,7 +49,8 @@ Column {
     width: parent.width
     spacing: Style.space(8)
     Seg {
-      current: bar.page.group ? "groups" : "nodes"
+      objectName: "proxiesTabSeg"
+      current: bar.page.showProviders ? "providers" : (bar.page.group ? "groups" : "nodes")
       model: [
         {
           key: "groups",
@@ -59,13 +60,21 @@ Column {
           key: "nodes",
           label: MihomoI18n.t("proxyNodes") + " · " + bar.page.nodeCount
         }
-      ]
+      ].concat((bar.page.providers || []).length > 0 ? [
+        {
+          key: "providers",
+          label: MihomoI18n.t("proxyProvidersTab") + " · " + bar.page.providers.length
+        }
+      ] : [])
       onPicked: function (k) {
-        bar.page.switchTab(k === "groups");
+        if (k === "providers")
+          bar.page.openProviders();
+        else
+          bar.page.switchTab(k === "groups");
       }
     }
     Btn {
-      visible: bar.page.group
+      visible: bar.page.group && !bar.page.showProviders
       text: MihomoI18n.t("testAll")
       icon: Icons.test
       onClicked: bar.page.visibleItems.filter(function (i) {
@@ -76,6 +85,7 @@ Column {
     }
   }
   Row {
+    visible: !bar.page.showProviders
     width: parent.width
     spacing: Style.space(6)
     Field {
@@ -106,7 +116,7 @@ Column {
     }
   }
   Row {
-    visible: !bar.page.group
+    visible: !bar.page.group && !bar.page.showProviders
     spacing: Style.space(8)
     Btn {
       text: MihomoI18n.t("proxyUnresponsive") + " · " + (bar.page.metadata.items || []).filter(function (i) {
@@ -122,7 +132,7 @@ Column {
     }
   }
   Row {
-    visible: !bar.page.group && bar.page.selection.length > 0
+    visible: !bar.page.group && !bar.page.showProviders && bar.page.selection.length > 0
     spacing: Style.space(8)
     Txt {
       text: MihomoI18n.t("proxySelected").arg(bar.page.selection.length)
@@ -151,7 +161,7 @@ Column {
     }
   }
   Row {
-    visible: !bar.page.group
+    visible: !bar.page.group && !bar.page.showProviders
     width: parent.width
     leftPadding: Style.space(28)
     Repeater {
@@ -232,7 +242,7 @@ Column {
     onClicked: bar.page.panel.showPage("profiles")
   }
   Row {
-    visible: (bar.page.metadata.removed || []).length > 0
+    visible: !bar.page.showProviders && (bar.page.metadata.removed || []).length > 0
     spacing: Style.space(7)
     ProxyChoice {
       id: removed

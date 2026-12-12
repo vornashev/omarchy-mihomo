@@ -23,7 +23,7 @@ mkdir -p target/qml-shots
 QML_XHR_ALLOW_FILE_READ=1 QT_QPA_PLATFORM=offscreen \
   "$runner" -input tests/qml -import tests/qml/stubs >"$log" 2>&1
 status=$?
-grep -E "^(FAIL|Totals)" "$log"
+if [[ $status == 0 ]]; then grep "^Totals" "$log"; else cat "$log"; fi
 [[ $status == 0 ]] || { echo "QML tests failed"; fail=1; }
 
 warnings=$(grep -E "^QWARN" "$log" | grep -E "/plugin/|overrides a member" | sort -u)

@@ -60,10 +60,10 @@ Item {
   Component.onCompleted: reload()
   onVisibleChanged: if (visible) reload()
   onSChanged: if (s) {
-    serversField.text = joined(s.nameserver)
-    fallbackField.text = joined(s.fallback)
-    bootstrapField.text = joined(s["default-nameserver"])
-    filterField.text = joined(s["fake-ip-filter"])
+    serversField.applied = joined(s.nameserver)
+    fallbackField.applied = joined(s.fallback)
+    bootstrapField.applied = joined(s["default-nameserver"])
+    filterField.applied = joined(s["fake-ip-filter"])
   }
 
   Flickable {
@@ -108,10 +108,10 @@ Item {
       Column {
         width: parent.width
         spacing: Style.space(10)
-        DnsListRow { id: serversField; objectName: "dnsServers"; width: parent.width; label: MihomoI18n.t("dnsServers"); hint: MihomoI18n.t("dnsListHint"); profile: root.joined(root.dns.nameserver); onSubmit: function(v) { root.save("nameserver", root.listOf(v)) } }
-        DnsListRow { id: fallbackField; width: parent.width; label: MihomoI18n.t("dnsFallback"); hint: MihomoI18n.t("dnsListHint"); profile: root.joined(root.dns.fallback); onSubmit: function(v) { root.save("fallback", root.listOf(v)) } }
-        DnsListRow { id: bootstrapField; width: parent.width; label: MihomoI18n.t("dnsBootstrap"); hint: MihomoI18n.t("dnsBootstrapHint"); profile: root.joined(root.dns["default-nameserver"]); onSubmit: function(v) { root.save("default-nameserver", root.listOf(v)) } }
-        DnsListRow { id: filterField; width: parent.width; label: MihomoI18n.t("dnsFakeIpFilter"); hint: MihomoI18n.t("dnsFilterHint").arg((root.dns["fake-ip-filter"] || []).length); profile: ""; onSubmit: function(v) { root.save("fake-ip-filter", root.listOf(v) || []) } }
+        DnsListRow { panel: root.panel; id: serversField; objectName: "dnsServers"; width: parent.width; label: MihomoI18n.t("dnsServers"); hint: MihomoI18n.t("dnsListHint"); profile: root.joined(root.dns.nameserver); onSubmit: function(v) { root.save("nameserver", root.listOf(v)) } }
+        DnsListRow { panel: root.panel; id: fallbackField; width: parent.width; label: MihomoI18n.t("dnsFallback"); hint: MihomoI18n.t("dnsListHint"); profile: root.joined(root.dns.fallback); onSubmit: function(v) { root.save("fallback", root.listOf(v)) } }
+        DnsListRow { panel: root.panel; id: bootstrapField; width: parent.width; label: MihomoI18n.t("dnsBootstrap"); hint: MihomoI18n.t("dnsBootstrapHint"); profile: root.joined(root.dns["default-nameserver"]); onSubmit: function(v) { root.save("default-nameserver", root.listOf(v)) } }
+        DnsListRow { panel: root.panel; id: filterField; width: parent.width; label: MihomoI18n.t("dnsFakeIpFilter"); hint: MihomoI18n.t("dnsFilterHint").arg((root.dns["fake-ip-filter"] || []).length); profile: ""; onSubmit: function(v) { root.save("fake-ip-filter", root.listOf(v) || []) } }
       }
 
       Rectangle { width: parent.width; height: 1; color: Util.alpha(Commons.Color.popups.text, 0.12) }

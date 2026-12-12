@@ -38,32 +38,52 @@ Column {
       id: row
       required property var modelData
       width: parent.width
-      height: Style.space(34)
+      property bool expanded: false
+      readonly property bool canExpand: expanded || before.truncated || after.truncated || fieldName.truncated
+      height: Math.max(Style.space(34), values.implicitHeight + Style.space(12))
+      activeFocusOnTab: canExpand
+      Accessible.role: Accessible.Button
+      Accessible.name: MihomoI18n.t(expanded ? "hintCollapse" : "hintExpand") + " " + modelData.key
+      Accessible.onPressAction: expanded = !expanded
+      Keys.onReturnPressed: expanded = !expanded
+      Keys.onSpacePressed: expanded = !expanded
+      border.width: activeFocus ? 1 : 0
+      border.color: Tone.focusRing
+      MouseArea { anchors.fill: parent; enabled: row.canExpand; cursorShape: Qt.PointingHandCursor; onClicked: row.expanded = !row.expanded }
+      Txt { anchors.right: parent.right; anchors.rightMargin: Style.space(4); text: row.expanded ? "−" : "+"; visible: row.canExpand }
       radius: Style.cornerRadius
       color: Util.alpha(Commons.Color.popups.text, 0.04)
       Row {
+        id: values
         anchors.fill: parent
+        anchors.rightMargin: Style.space(20)
         anchors.margins: Style.space(6)
         spacing: Style.space(6)
         Txt {
           width: (parent.width - Style.space(12)) * 0.34
+          id: fieldName
           text: row.modelData.key
-          elide: Text.ElideRight
+          wrapMode: row.expanded ? Text.WrapAnywhere : Text.NoWrap
+          elide: row.expanded ? Text.ElideNone : Text.ElideRight
           dim: true
           font.pixelSize: Style.font.bodySmall
           anchors.verticalCenter: parent.verticalCenter
         }
         Txt {
           width: (parent.width - Style.space(12)) * 0.33
+          id: before
           text: Nodes.display(row.modelData.before, row.modelData.key)
-          elide: Text.ElideRight
+          wrapMode: row.expanded ? Text.WrapAnywhere : Text.NoWrap
+          elide: row.expanded ? Text.ElideNone : Text.ElideRight
           font.pixelSize: Style.font.bodySmall
           anchors.verticalCenter: parent.verticalCenter
         }
         Txt {
           width: (parent.width - Style.space(12)) * 0.33
+          id: after
           text: Nodes.display(row.modelData.after, row.modelData.key)
-          elide: Text.ElideRight
+          wrapMode: row.expanded ? Text.WrapAnywhere : Text.NoWrap
+          elide: row.expanded ? Text.ElideNone : Text.ElideRight
           color: Commons.Color.accent
           font.pixelSize: Style.font.bodySmall
           anchors.verticalCenter: parent.verticalCenter

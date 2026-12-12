@@ -129,14 +129,14 @@ Item {
       ctx.font = Style.font.bodySmall + "px \"" + Style.font.family + "\""
       ctx.textBaseline = "middle"
       ctx.textAlign = "right"
-      ctx.fillStyle = Qt.rgba(text.r, text.g, text.b, 0.42)
+      ctx.fillStyle = Tone.faint
       // Grid and the axis scale.
       if (root.showDown) {
         for (var g = 0; g <= 2; g++) {
           var y = root.baseY - (root.baseY - Style.space(4)) * g / 2
           ctx.fillStyle = grid
           ctx.fillRect(root.plotX, Math.round(y), root.plotW, 1)
-          ctx.fillStyle = Qt.rgba(text.r, text.g, text.b, 0.42)
+          ctx.fillStyle = Tone.faint
           if (g > 0) ctx.fillText((root.showUp ? "↓ " : "") + root.svc.formatRate(root.downMax * g / 2), root.plotX - Style.space(6), Math.max(y, Style.font.bodySmall))
         }
       }
@@ -144,7 +144,7 @@ Item {
         var yu = root.yUp(root.upMax * root.step / 1000)
         ctx.fillStyle = grid
         ctx.fillRect(root.plotX, Math.round(yu), root.plotW, 1)
-        ctx.fillStyle = Qt.rgba(text.r, text.g, text.b, 0.42)
+        ctx.fillStyle = Tone.faint
         ctx.fillText("↑ " + root.svc.formatRate(root.upMax), root.plotX - Style.space(6), Math.min(yu, root.plotH - Style.font.bodySmall / 2))
       }
       ctx.fillStyle = Qt.rgba(text.r, text.g, text.b, 0.25)

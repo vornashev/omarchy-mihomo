@@ -25,6 +25,8 @@ use tokio::sync::Mutex;
 use crate::state::State;
 
 const AUTO_UPDATE_EVERY: Duration = Duration::from_secs(10 * 60);
+/// Re-notify about the same failing remote subscription at most once per 6 hours.
+const SUB_FAIL_COOLDOWN_MS: i64 = 6 * 3_600_000;
 /// How often local profile files are checked for saves from an editor.
 const FILE_POLL_EVERY: Duration = Duration::from_secs(1);
 /// Drafts never filled in are dropped on startup after this long.
@@ -320,8 +322,25 @@ impl Manager {
 
     pub async fn list(&self) -> Value {
         let inner = self.inner.lock().await;
+        let items: Vec<Value> = inner
+            .store
+            .index
+            .items
+            .iter()
+            .map(|p| {
+                let mut v = serde_json::to_value(p).unwrap_or_default();
+                v["overrides"] = serde_json::json!(active_overrides(&self.paths.overrides(&p.id)));
+                v
+            })
+            .collect();
+        let global_overrides = active_overrides(&self.paths.overrides(GLOBAL));
         // `root` lets clients open profile and override files in an editor.
-        serde_json::json!({ "current": inner.store.index.current, "items": inner.store.index.items, "root": self.paths.root })
+        serde_json::json!({
+            "current": inner.store.index.current,
+            "items": items,
+            "global_overrides": global_overrides,
+            "root": self.paths.root,
+        })
     }
 
     /// Save the selected profile without applying it or contacting the core.
@@ -944,17 +963,37 @@ impl Manager {
     }
 }
 
+fn should_notify_sub_fail(last: &mut HashMap<String, i64>, id: &str, ok: bool, now: i64) -> bool {
+    if ok {
+        last.remove(id);
+        return false;
+    }
+    if last.get(id).is_some_and(|&t| now - t < SUB_FAIL_COOLDOWN_MS) {
+        return false;
+    }
+    last.insert(id.to_owned(), now);
+    true
+}
+
 /// Periodically refresh due subscriptions.
 pub async fn auto_update(state: Arc<State>) {
     tokio::time::sleep(Duration::from_secs(30)).await;
+    let mut last_fail_notice: HashMap<String, i64> = HashMap::new();
     loop {
-        for r in state.config.update(&state, None, false).await {
-            if let Some(e) = r.error {
-                tracing::warn!(profile = %r.name, "auto-update failed: {e}");
-                state.notify(&format!("subscription:{}", r.id), "subscription", "normal", serde_json::json!({ "id": r.id, "name": r.name, "error": e }));
+        if !state.network_quiet() {
+            let now = crate::problems::now_ms();
+            for r in state.config.update(&state, None, false).await {
+                if let Some(e) = r.error {
+                    tracing::warn!(profile = %r.name, "auto-update failed: {e}");
+                    if should_notify_sub_fail(&mut last_fail_notice, &r.id, false, now) {
+                        state.notify(&format!("subscription:{}", r.id), "subscription", "normal", serde_json::json!({ "id": r.id, "name": r.name, "error": e }));
+                    }
+                } else {
+                    should_notify_sub_fail(&mut last_fail_notice, &r.id, true, now);
+                }
             }
+            crate::notices::check_subscriptions(&state).await;
         }
-        crate::notices::check_subscriptions(&state).await;
         tokio::time::sleep(AUTO_UPDATE_EVERY).await;
     }
 }
@@ -1057,6 +1096,21 @@ pub(crate) fn json_merge(dst: &mut Value, src: Value) {
         }
         (d, s) => *d = s,
     }
+}
+
+/// Manual YAML override files inside `dir` that contain actual content
+/// (ignoring missing, empty, comment-only, or `{}` stubs created by `touch`).
+fn active_overrides(dir: &std::path::Path) -> Vec<String> {
+    const FILES: &[&str] = &["merge.yaml", "rules.yaml", "proxies.yaml", "groups.yaml"];
+    FILES
+        .iter()
+        .filter(|name| {
+            let Ok(text) = std::fs::read_to_string(dir.join(name)) else { return false };
+            let trimmed = text.trim();
+            !trimmed.is_empty() && !parse_mapping(trimmed, name).is_ok_and(|m| m.is_empty())
+        })
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 pub fn cfg_err(e: omm_config::Error) -> RpcError {
@@ -1253,5 +1307,30 @@ mod tests {
         // Empty name rejected.
         let err = state.config.edit_profile(&state, &remote_id, Some("   ".into()), None, None, None).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::BadRequest);
+    }
+
+    #[test]
+    fn active_overrides_ignores_empty_and_comment_only_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("merge.yaml"), "").unwrap();
+        std::fs::write(dir.path().join("rules.yaml"), "# comment only\n   \n").unwrap();
+        std::fs::write(dir.path().join("proxies.yaml"), "{}\n").unwrap();
+        std::fs::write(dir.path().join("nodes.yaml"), "nodes:\n  a: {}\n").unwrap();
+        assert!(active_overrides(dir.path()).is_empty());
+
+        std::fs::write(dir.path().join("merge.yaml"), "dns:\n  enable: true\n").unwrap();
+        std::fs::write(dir.path().join("groups.yaml"), "invalid: [yaml").unwrap();
+        assert_eq!(active_overrides(dir.path()), vec!["merge.yaml", "groups.yaml"]);
+    }
+
+    #[test]
+    fn sub_fail_cooldown_throttles_and_resets_on_success() {
+        let mut last = HashMap::new();
+        assert!(should_notify_sub_fail(&mut last, "p1", false, 1_000));
+        assert!(!should_notify_sub_fail(&mut last, "p1", false, 1_000 + 10 * 60_000));
+        assert!(should_notify_sub_fail(&mut last, "p1", false, 1_000 + SUB_FAIL_COOLDOWN_MS));
+        // Success resets the cooldown so a later failure alerts right away.
+        assert!(!should_notify_sub_fail(&mut last, "p1", true, 2_000 + SUB_FAIL_COOLDOWN_MS));
+        assert!(should_notify_sub_fail(&mut last, "p1", false, 3_000 + SUB_FAIL_COOLDOWN_MS));
     }
 }

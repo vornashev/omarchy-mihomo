@@ -97,6 +97,16 @@ Rectangle {
       service.calls = []
     }
 
+    function test_dimension_control_fits_both_locales() {
+      var dims = findChild(page, "trafficDims")
+      for (var language of ["en", "ru"]) {
+        Plugin.MihomoI18n.language = language
+        wait(30)
+        verify(dims.mapToItem(page, dims.width, 0).x <= page.width)
+        verify(dims.mapToItem(page, 0, dims.height).y < findChild(page, "trafficRows").mapToItem(page, 0, 0).y)
+      }
+    }
+
     function test_models() {
       compare(TM.next("app"), "domain")
       compare(TM.next("ip"), "")

@@ -121,12 +121,13 @@ Item {
               Rectangle {
                 required property var modelData
                 width: (parent.width - Style.space(16)) / 3
-                height: Style.space(64)
+                height: Math.max(Style.space(64), description.implicitHeight + Style.space(16))
                 radius: Style.cornerRadius
                 color: Util.alpha(Commons.Color.popups.text, 0.04)
                 border.width: 1
                 border.color: Util.alpha(Commons.Color.popups.text, 0.15)
                 Column {
+                  id: description
                   anchors.fill: parent
                   anchors.margins: Style.space(8)
                   spacing: Style.space(4)
@@ -147,8 +148,6 @@ Item {
                     width: parent.width
                     text: MihomoI18n.t("nodeDescription_" + parent.parent.modelData.type)
                     wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
                     dim: true
                     font.pixelSize: Style.font.bodySmall
                   }

@@ -26,6 +26,7 @@ Rectangle {
   QtObject {
     id: mockService
     property var calls: []
+    property string mode: "rule"
     property color red: "#f38ba8"
     property color green: "#a6e3a1"
     property color yellow: "#f9e2af"
@@ -54,6 +55,16 @@ Rectangle {
       else if (method === "connections.list") r = { connections: connections }
       else if (method === "rules.list") r = { items: [{ id: 3, kind: "domain-suffix", value: "x.com", target: "AI", enabled: true, source: "user", created: 1 }], orphans: [] }
       else if (method === "rules.history") r = []
+      else if (method === "core.rules") r = {
+        total: 3,
+        filtered: 2,
+        offset: params && params.offset ? params.offset : 0,
+        targets: ["PROXY", "AI", "DIRECT"],
+        rules: [
+          { index: 0, type: "DomainSuffix", payload: "x.com", proxy: "AI", hits: 4, disabled: false, user: true, match_kind: "domain-suffix", override_value: "x.com" },
+          { index: 1, type: "DomainSuffix", payload: "openai.com", proxy: "PROXY", hits: 9, disabled: false, user: false, match_kind: "domain-suffix", override_value: "openai.com" }
+        ]
+      }
       if (callback) callback(r, null)
     }
   }
@@ -117,7 +128,7 @@ Rectangle {
       compare(e.target, "AI", "the group the connection uses now")
       compare(mockService.last("rules.scopes").process, "claude")
       tryVerify(function() { return e.preview !== null })
-      verify(e.previewText().indexOf("5") !== -1)
+      compare(findChild(e, "rulePreview").reconnects, 5)
       tryVerify(function() { return e.results["AI"] !== undefined }, 3000)
       e.move(1, 0)
       compare(e.target, "PROXY")
@@ -228,6 +239,47 @@ Rectangle {
       compare(mockService.last("rules.save").replace, 3)
     }
 
+    function test_same_connection_after_live_sort() {
+      var second = Object.assign({}, scene.conn, { id: "c2", download: 1 })
+      mockService.connections = [scene.conn, second]
+      var page = createTemporaryObject(connectionsComponent, scene)
+      page.move(0, 1)
+      compare(page.shown[page.cursor].id, "c2")
+      mockService.connections = [scene.conn, Object.assign({}, second, { download: 200 })]
+      page.reload()
+      compare(page.cursor, 0)
+      page.remove()
+      compare(mockService.last("connections.close").id, "c2")
+      mockService.connections = [scene.conn]
+      page.reload()
+      compare(page.cursor, -1)
+      mockService.calls = []
+      page.remove()
+      page.textKey("r")
+      compare(mockService.last("connections.close"), null)
+      compare(mockPanel.opened, null)
+    }
+
+    function test_history_actions_and_filter_restore() {
+      var page = createTemporaryObject(rulesComponent, scene)
+      var field = findChild(page, "rulesSearchField")
+      field.text = "zz"
+      verify(findChild(page, "listMessage").text.indexOf("zz") >= 0)
+      var sections = findChild(page, "ruleSections")
+      sections.picked("history")
+      verify(!field.visible)
+      page.history = [3, 2, 1].map(id => ({ id: id, action: "add", at: 1 }))
+      page.move(0, 1)
+      page.activate()
+      compare(mockService.last("rules.rollback"), null)
+      page.activate()
+      compare(mockService.last("rules.rollback").to, 2)
+      sections.picked("mine")
+      compare(field.text, "zz")
+      findChild(page, "listRecovery").clicked()
+      compare(page.shown.length, 1)
+    }
+
     function test_connection_menu() {
       var page = createTemporaryObject(connectionsComponent, scene)
       tryCompare(page, "conns", [scene.conn])
@@ -263,6 +315,17 @@ Rectangle {
       mockPanel.connectionsFilter = "nothing.example"
       compare(page.search, "nothing.example", "also while the page is open")
       compare(page.shown.length, 0)
+    }
+
+    function test_rules_inactive() {
+      var page = createTemporaryObject(rulesComponent, scene)
+      var banner = findChild(page, "rulesInactive")
+      mockService.mode = "global"
+      verify(banner.visible)
+      mockService.mode = "direct"
+      verify(banner.visible)
+      mockService.mode = "rule"
+      verify(!banner.visible)
     }
 
     function test_rules_page_add_and_duplicate() {
@@ -305,6 +368,31 @@ Rectangle {
       var same = createTemporaryObject(editorComponent, scene)
       same.preview = { value: "x.com", line: "DOMAIN-SUFFIX,x.com,AI", existing: { id: 3, target: "AI" }, coverage: { connections: 1, seen: 0, unknown: false, routes: [] } }
       compare(same.previewTone, "ok")
+    }
+
+    function test_core_rules_panel_loads_and_overrides() {
+      var page = createTemporaryObject(rulesComponent, scene)
+      tryCompare(page.rules, "length", 1)
+      // Opening core rules toggles off sets/history and fetches paginated core.rules.
+      compare(mockService.calls.filter(function(c) { return c.method === "core.rules" }).length, 0)
+      page.showCore = true
+      tryVerify(function() { return mockService.calls.filter(function(c) { return c.method === "core.rules" }).length === 1 })
+      var corePanel = find(page, "coreRulesPanel")
+      verify(corePanel && corePanel.visible)
+      compare(corePanel.rules.length, 2)
+      compare(corePanel.total, 3)
+
+      // '/' focuses CoreRulesPanel search and activates page.typing.
+      page.textKey("/")
+      tryCompare(page, "typing", true)
+
+      // Overriding a profile rule opens RuleEditor prefilled above the profile rule.
+      corePanel.overrideRule(corePanel.rules[1])
+      compare(mockPanel.opened.from, "rules")
+      compare(mockPanel.opened.kind, "domain-suffix")
+      compare(mockPanel.opened.value, "openai.com")
+      compare(mockPanel.opened.full, true)
+      compare(mockPanel.opened.origin.route, "PROXY")
     }
   }
 }

@@ -25,6 +25,7 @@ Panel {
   // Text the logs page filters by when it opens next.
   property string logFilter: ""
   // Text the connections page filters by, taken when it opens or is open.
+  property string siteId: ""
   property string connectionsFilter: ""
   // The event shown on the compact notice page.
   property string noticeKey: ""
@@ -43,6 +44,7 @@ Panel {
   // What the window shows. A notice is always the small card by the icon.
   readonly property string view: page === "notice" ? "notice" : (surface === "compact" ? "compact" : page)
   // A small card without the page rail.
+  readonly property bool shortScreen: panel.screenH < Style.space(900)
   readonly property bool compact: view === "notice" || view === "compact"
   readonly property bool large: surface === "large" && !compact
 
@@ -73,9 +75,15 @@ Panel {
   function showPage(key) {
     if (key !== page && pageLoader.item && pageLoader.item.canLeave && !pageLoader.item.canLeave()) return
     if (key !== "editor" && key !== "rule") editing = null
-    if (key !== "notice") svc.noticeOnScreen = ""
+    svc.noticeOnScreen = key === "notices" ? "__inbox__" : (key === "notice" ? noticeKey : "")
     page = key
     summonFull()
+  }
+
+  function showProxy(query, group) {
+    showPage("proxies")
+    if (view === "proxies" && pageLoader.item && pageLoader.item.showResult)
+      pageLoader.item.showResult(query, group)
   }
 
   // Connections page filtered by `query`, from the title bar search.
@@ -225,6 +233,67 @@ Panel {
     panelVisible: root.opened
   }
 
+  // Inline action button clicked on a desktop notification (`noticeAction` over IPC).
+  function runNoticeAction(action, arg) {
+    if (!Toasts.claim("act:" + action + ":" + arg)) return
+    if (action === "mute60") {
+      svc.muteNotices({ minutes: 60 }, function(r, err) {
+        if (!err) svc.quickToast(MihomoI18n.t("nMutedToast").arg(svc.clock(r.notify.muted_until)), "", Icons.bellOff)
+      })
+      return
+    }
+    if (action === "recheck") {
+      var run = function(n) {
+        if (!n || !n.data) return
+        var targets = []
+        if (n.kind === "dead_groups" && Array.isArray(n.data.groups)) {
+          targets = n.data.groups.slice(0, 5).map(function(g) { return g.name })
+        } else if (n.data.group) {
+          targets = [n.data.group]
+        }
+        if (!targets.length) return
+        var left = targets.length
+        targets.forEach(function(g) {
+          svc.request("group.delay", { name: g }, function() {
+            if (--left === 0) svc.quickToast(MihomoI18n.t("nCheckNodes") + " ✓", "", Icons.refresh)
+          }, true)
+        })
+      }
+      if (svc.notices[arg]) run(svc.notices[arg])
+      else svc.request("notices.get", { key: arg }, run, true)
+      return
+    }
+    if (action === "pin" || action === "undo" || action === "apply" || action === "dismiss") {
+      svc.request("autofix." + action, { host: arg }, function(r, err) {
+        if (r && r.host) svc.setFix(r)
+        if (!err) svc.quickToast(action === "undo" ? MihomoI18n.t("afUndone") : (arg + " ✓"), "", Icons.sparkles)
+      }, true)
+      return
+    }
+    if (action === "restart_core") {
+      svc.request("core.restart", null, function(r, err) {
+        if (!err) svc.quickToast(MihomoI18n.t("coreRestarted"), "", Icons.shield)
+      }, true)
+      return
+    }
+    if (action === "retry_sub") {
+      svc.request("profiles.update", { id: arg, force: true }, function(r) {
+        if (r && r[0]) svc.quickToast(r[0].error || MihomoI18n.t("profileUpdated"), "", Icons.profiles)
+      }, true)
+      return
+    }
+    if (action === "undo_saved") {
+      var ruleId = parseInt(arg)
+      svc.request("rules.history", { limit: 1 }, function(h, err) {
+        if (err || !h || !h.length || h[0].rule_id !== ruleId) { showPage("rules"); return }
+        svc.request("rules.rollback", { to: h[0].id - 1 }, function(r, rErr) {
+          if (!rErr) svc.quickToast(MihomoI18n.t("nUndoneSaved"), "", Icons.undo)
+        }, true)
+      }, true)
+    }
+  }
+
+  // Clicking one of our desktop notifications lands here.
   IpcHandler {
     target: root.ipcTarget
     function open(): void { root.summon() }
@@ -240,6 +309,7 @@ Panel {
     }
     // Clicking one of our desktop notifications lands here.
     function openNotice(key: string): void { root.openNotice(key) }
+    function noticeAction(action: string, arg: string): void { root.runNoticeAction(action, arg) }
     function ruleForWindow(): void { root.ruleForWindow() }
     // Open the route editor for a problem host, e.g. from a script.
     function route(host: string): void {
@@ -260,8 +330,11 @@ Panel {
     text: !svc.connected || !svc.coreRunning ? Icons.shieldOff : (svc.status.core.error ? Icons.shieldAlert : Icons.shield)
     foreground: root.barIconColor
     useActiveColor: false
-    tooltipText: !svc.connected ? MihomoI18n.t("daemonDown")
-      : (svc.coreRunning ? MihomoI18n.t("barTooltip").arg(svc.profileName || "—").arg(svc.mode).arg(svc.newProblems) : MihomoI18n.t("coreDown"))
+    function windowName(key) { return MihomoI18n.t("window" + key.charAt(0).toUpperCase() + key.slice(1)) }
+    tooltipText: (!svc.connected ? MihomoI18n.t("daemonDown")
+      : (svc.coreRunning ? MihomoI18n.t("barTooltip").arg(svc.profileName || "—").arg(svc.mode).arg(svc.newProblems) : MihomoI18n.t("coreDown")))
+      + (svc.connected && svc.coreRunning ? " · TUN " + MihomoI18n.t(svc.tun ? "on" : "off") : "")
+      + "\n" + MihomoI18n.t("barClicks").arg(windowName(root.leftClick)).arg(windowName(root.rightClick))
     // Badges must stay outside iconComponent: Omarchy 4.5 fits that entire
     // component to the icon size, shrinking and shifting the shield with it.
     Item {
@@ -358,19 +431,55 @@ Panel {
       else if (root.page === "rule") root.showPage(root.editing && root.editing.from ? root.editing.from : "rules")
       else root.close()
     }
-    onTabRequested: function(direction) { root.switchPanel(direction) }
+    // Keep controls reached by Tab inside the viewport of a long settings form.
+    Connections {
+      target: keyCatcher.Window.window
+      function onActiveFocusItemChanged() {
+        var item = keyCatcher.Window.activeFocusItem
+        if (!item || !root.opened || !(root.compact || root.view === "settings")) return
+        for (var p = item.parent; p && p !== keyCatcher; p = p.parent) {
+          if (!(p instanceof Flickable) || p.contentHeight <= p.height) continue
+          var y = item.mapToItem(p.contentItem, 0, 0).y
+          var margin = Style.space(12)
+          if (y < p.contentY + margin) p.contentY = Math.max(0, y - margin)
+          else if (y + item.height > p.contentY + p.height - margin)
+            p.contentY = Math.min(p.contentHeight - p.height, y + item.height + margin - p.height)
+        }
+      }
+    }
+    onTabRequested: function(direction) {
+      var active = keyCatcher.Window.activeFocusItem
+      var origin = active && active !== keyCatcher ? active : pageLoader
+      var next = origin.nextItemInFocusChain(direction > 0)
+      if (next) next.forceActiveFocus(direction > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+    }
     onTextKey: function(t) {
       // 1…9, then 0 for the tenth page.
       var n = t === "0" ? 10 : parseInt(t)
       if (n >= 1 && n <= root.pages.length) { root.showPage(root.pages[n - 1].key); return }
       if (t === "/") {
-        var hasLocal = ["problems", "rules", "proxies", "connections", "logs", "profiles"].indexOf(root.view) >= 0
+        var hasLocal = ["problems", "rules", "proxies", "connections", "logs", "profiles", "traffic", "rule"].indexOf(root.view) >= 0
         if (hasLocal && pageLoader.item && pageLoader.item.textKey) { pageLoader.item.textKey("/"); return }
         if (root.large) { titleBar.focusSearch(); return }
       }
       if (pageLoader.item && pageLoader.item.textKey) pageLoader.item.textKey(t)
     }
 
+    Shortcut {
+      sequences: ["X", "Shift+X"]
+      enabled: root.opened && root.view === "traffic" && !keyCatcher.blocked
+      onActivated: if (pageLoader.item) pageLoader.item.textKey("x")
+    }
+    Shortcut {
+      sequence: "Ctrl+Tab"
+      enabled: root.opened
+      onActivated: root.switchPanel(1)
+    }
+    Shortcut {
+      sequence: "Ctrl+Shift+Tab"
+      enabled: root.opened
+      onActivated: root.switchPanel(-1)
+    }
     Shortcut {
       sequence: "Ctrl+K"
       enabled: root.opened && root.large
@@ -390,6 +499,9 @@ Panel {
 
     WindowFooter {
       id: footer
+      view: root.view
+      page: pageLoader.item
+      typing: keyCatcher.blocked
       visible: root.large
       anchors.left: parent.left
       anchors.right: parent.right
@@ -413,17 +525,49 @@ Panel {
         anchors.margins: Style.space(10)
         spacing: Style.space(2)
 
-        Row {
-          leftPadding: Style.space(10)
-          bottomPadding: Style.space(12)
-          topPadding: Style.space(4)
-          spacing: Style.space(8)
-          Txt { text: Icons.shield; color: svc.coreRunning ? Commons.Color.accent : Commons.Color.muted; font.pixelSize: Style.font.heading; anchors.verticalCenter: parent.verticalCenter }
-          Column {
-            Txt { text: "mihomo"; bold: true }
-            Txt {
-              text: svc.coreRunning ? (svc.status.core.version || "") + " · " + MihomoI18n.mode(svc.mode) : (svc.connected ? MihomoI18n.t("coreStopped") : MihomoI18n.t("noDaemon"))
-              faint: true; font.pixelSize: Style.font.bodySmall
+        Item {
+          width: parent.width
+          height: brandRow.implicitHeight + Style.space(16)
+          Row {
+            id: brandRow
+            anchors.left: parent.left
+            anchors.leftMargin: Style.space(10)
+            anchors.right: railBell.left
+            anchors.rightMargin: Style.space(4)
+            anchors.top: parent.top
+            anchors.topMargin: Style.space(4)
+            spacing: Style.space(8)
+            Txt { text: Icons.shield; color: svc.coreRunning ? Commons.Color.accent : Commons.Color.muted; font.pixelSize: Style.font.heading; anchors.verticalCenter: parent.verticalCenter }
+            Column {
+              width: parent.width - Style.space(26)
+              Txt { text: "mihomo"; bold: true }
+              Txt {
+                width: parent.width
+                elide: Text.ElideRight
+                text: svc.coreRunning ? (root.large ? "" : (svc.status.core.version || "") + " · ") + MihomoI18n.mode(svc.mode) : (svc.connected ? MihomoI18n.t("coreStopped") : MihomoI18n.t("noDaemon"))
+                faint: true; font.pixelSize: Style.font.bodySmall
+              }
+            }
+          }
+          Btn {
+            id: railBell
+            visible: !root.large
+            width: visible ? implicitWidth : 0
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: Style.space(2)
+            ghost: true
+            icon: svc.noticesMuted ? Icons.bellOff : Icons.bell
+            tooltip: MihomoI18n.t("nInboxTitle") + (svc.noticesMuted ? " (" + MihomoI18n.t("notifMuted") + ")" : "")
+            onClicked: root.showPage("notices")
+            Rectangle {
+              visible: svc.unreadNotices > 0
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.rightMargin: Style.space(3)
+              anchors.topMargin: Style.space(3)
+              width: Style.space(7); height: width; radius: width / 2
+              color: svc.noticesMuted ? svc.yellow : Commons.Color.accent
             }
           }
         }
@@ -447,6 +591,7 @@ Panel {
 
       NavStatus {
         id: navStatus
+        showDaemonAction: false
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -495,7 +640,7 @@ Panel {
           var files = {
             overview: "OverviewPage.qml", problems: "ProblemsPage.qml", editor: "RouteEditor.qml", rule: "RuleEditor.qml",
             rules: "RulesPage.qml", proxies: "ProxiesPage.qml", sites: "SitesPage.qml", profiles: "ProfilesPage.qml",
-            connections: "ConnectionsPage.qml", traffic: "TrafficPage.qml", logs: "LogsPage.qml", settings: "SettingsPage.qml", notice: "NoticePage.qml",
+            connections: "ConnectionsPage.qml", traffic: "TrafficPage.qml", logs: "LogsPage.qml", settings: "SettingsPage.qml", notice: "NoticePage.qml", notices: "NoticesPage.qml",
             compact: "CompactPage.qml"
           }
           if (loaded === root.view && item) return

@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import qs.Commons as Commons
 import "../../plugin" as Plugin
 import "../../plugin/SearchModels.js" as SM
 
@@ -32,6 +33,9 @@ Rectangle {
     property color peach: "#fab387"
     property color mauve: "#cba6f7"
     property var calls: []
+    property string globalNow: "DIRECT"
+    property bool rejectSelection: false
+    property bool missingGlobal: false
     function kindColor(k) { return red }
     function formatBytes(n) { return n + " B" }
     function formatRate(n) { return n + " B/s" }
@@ -45,8 +49,13 @@ Rectangle {
         { host: "chatgpt.com", kinds: { other: 3, refused: 1 }, route: { rule: "DomainSuffix", target: "AI" }, count: 1437, "new": true },
         { host: "openrouter.ai", kinds: { reset: 2 }, route: { rule: "DomainSuffix", target: "AI" } }
       ] }, null)
-      else if (m === "proxies.list") cb([
-        { name: "GLOBAL", kind: "Selector", now: "DIRECT", members: [] },
+      else if (m === "proxies.select") {
+        if (rejectSelection) { cb(null, { message: "Selection failed" }); return }
+        if (params.group === "GLOBAL") globalNow = params.name
+        cb({ ok: true }, null)
+      }
+      else if (m === "proxies.list") cb(missingGlobal ? [] : [
+        { name: "GLOBAL", kind: "Selector", now: globalNow, members: [{ name: "DIRECT" }, { name: "PROXY" }, { name: "FI" }, { name: "DE" }, { name: "NL" }, { name: "ES" }, { name: "FR" }, { name: "SE" }, { name: "NO" }] },
         { name: "PROXY", kind: "Selector", now: "Amsterdam-02", members: [{ name: "Amsterdam-02", delay: 42 }, { name: "Paris", delay: 0 }] },
         { name: "AUTO", kind: "URLTest", now: "Paris", members: [] },
         { name: "AI", kind: "Selector", now: "Frankfurt-01", members: [{ name: "Frankfurt-01", delay: 61 }] }
@@ -72,12 +81,18 @@ Rectangle {
     property int fulls: 0
     property var edited: null
     property var ruled: null
+    property string siteId: ""
+    property string appKey: ""
+    property bool shortScreen: false
+    function openTraffic(key) { appKey = key; showPage("traffic") }
     property string connectionsFilter: ""
     property string notification: ""
     function showPage(p) { shown = shown.concat([p]) }
     function openFull() { fulls++ }
     function openEditor(t) { edited = t }
     function openRule(s) { ruled = s }
+    property var proxyResult: null
+    function showProxy(q, group) { proxyResult = [q, group]; showPage("proxies") }
     function showConnections(q) { connectionsFilter = q; showPage("connections") }
     function notify(t) { notification = t }
     function forceKeys() {}
@@ -120,7 +135,67 @@ Rectangle {
     function init() {
       Plugin.MihomoI18n.language = "ru"
       panel.shown = []; panel.fulls = 0; panel.edited = null; panel.ruled = null; panel.connectionsFilter = ""
+      service.globalNow = "DIRECT"
+      service.missingGlobal = false
+      service.rejectSelection = false
+      service.mode = "rule"
+      panel.large = true
+      panel.notification = ""
+      compact.routing.reload()
+      overview.routing.reload()
       service.calls = []
+    }
+
+    function test_compact_short_screen() {
+      panel.shortScreen = true
+      compact.height = 506
+      wait(30)
+      var full = findChild(compact, "compactOpenFull")
+      var viewport = findChild(compact, "compactScroll")
+      verify(viewport.contentHeight <= viewport.height + 1, 'Summary fits 70% of a 768px screen')
+      compact.height = 415
+      wait(30)
+      verify(viewport.contentHeight > viewport.height)
+      var y = full.mapToItem(compact, 0, 0).y
+      verify(y + full.height <= compact.height)
+      viewport.contentY = viewport.contentHeight - viewport.height
+      compare(full.mapToItem(compact, 0, 0).y, y)
+      viewport.contentY = 0
+      panel.shortScreen = false
+      compact.height = Qt.binding(function() { return compact.implicitHeight })
+    }
+
+    function test_open_search_site_and_application() {
+      titleBar.pick({ kind: "site", site: { id: "second" } })
+      compare(panel.siteId, "second")
+      compare(panel.shown, ["sites"])
+      var app = findChild(overview, "overviewApp-Telegram")
+      verify(app)
+      mouseClick(app)
+      compare(panel.appKey, "Telegram")
+      compare(panel.shown, ["sites", "traffic"])
+    }
+
+    function test_readable_captions_in_both_themes() {
+      var palette = Commons.Color.popups
+      var ink = palette.text, bg = palette.background, accent = Commons.Color.accent
+      try {
+        for (var theme of [["#cdd6f4", "#1e1e2e", "#89b4fa"], ["#4c4f69", "#eff1f5", "#1e66f5"]]) {
+          palette.text = theme[0]
+          palette.background = theme[1]
+          Commons.Color.accent = theme[2]
+          for (var surface of [palette.background, Plugin.Tone.surface, Plugin.Tone.selection]) {
+            for (var caption of [Plugin.Tone.faint, Plugin.Tone.dim]) {
+              var ratio = Plugin.Tone.contrast(Qt.tint(surface, caption), surface)
+              verify(ratio >= 4.5, "Contrast " + ratio + " on " + surface)
+            }
+          }
+        }
+      } finally {
+        palette.text = ink
+        palette.background = bg
+        Commons.Color.accent = accent
+      }
     }
 
     function test_search_models() {
@@ -170,6 +245,74 @@ Rectangle {
       compare(compact.recent.length, 2)
       verify(compact.implicitHeight < 760)
       grabImage(scene).save("/tmp/omm-compact.png")
+    }
+
+    function test_global_requires_choice() {
+      var seg = findChild(compact, "compactMode")
+      mouseClick(seg, seg.width / 2, seg.height / 2)
+      verify(!service.calls.some(function(c) { return c.method === "mode.set" }), "Choose a GLOBAL target before switching mode")
+      var picker = findChild(seg, "proxyQuickSwitch")
+      tryCompare(picker, "opened", true)
+      compare(picker.groupName, "GLOBAL")
+      compare(picker.current, "DIRECT")
+      keyClick(Qt.Key_Down)
+      keyClick(Qt.Key_Return)
+      var changes = service.calls.filter(function(c) { return c.method === "mode.set" || c.method === "proxies.select" })
+      compare(changes.map(function(c) { return c.method }).join(","), "proxies.select,mode.set")
+      compare(changes[0].params.group, "GLOBAL")
+      compare(changes[0].params.name, "PROXY")
+      compare(changes[1].params.mode, "global")
+    }
+
+    function test_global_cancel_and_errors() {
+      overview.textKey("g")
+      var picker = findChild(overview.routing, "proxyQuickSwitch")
+      tryCompare(picker, "opened", true)
+      verify(overview.typing)
+      keyClick(Qt.Key_Escape)
+      tryCompare(picker, "visible", false)
+      verify(!service.calls.some(function(c) { return c.method === "proxies.select" || c.method === "mode.set" }))
+      service.rejectSelection = true
+      overview.textKey("g")
+      tryCompare(picker, "opened", true)
+      keyClick(Qt.Key_Return)
+      compare(panel.notification, "Selection failed")
+      service.missingGlobal = true
+      overview.textKey("g")
+      compare(panel.notification, Plugin.MihomoI18n.t("globalUnavailable"))
+      verify(!service.calls.some(function(c) { return c.method === "mode.set" }))
+    }
+
+    function test_global_route_and_filter() {
+      service.mode = "global"
+      compare(overview.groups[0].name, "GLOBAL")
+      compare(compact.groups.length, 0)
+      verify(findChild(compact, "globalRoute").text.indexOf("без прокси") >= 0)
+      panel.large = false
+      var seg = findChild(overview, "normalMode")
+      overview.textKey("g")
+      var picker = findChild(seg, "proxyQuickSwitch")
+      tryCompare(picker, "opened", true)
+      keyClick("p"); keyClick("r")
+      compare(picker.filtered.length, 1)
+      keyClick(Qt.Key_Return)
+      compare(service.globalNow, "PROXY")
+      compare(findChild(seg, "globalRoute").text, "GLOBAL → PROXY → Amsterdam-02")
+      verify(!service.calls.some(function(c) { return c.method === "mode.set" }))
+      service.mode = "direct"
+      compare(overview.groups.length, 0)
+      compare(compact.groups.length, 0)
+      verify(!findChild(seg, "globalRoute").visible)
+    }
+
+    function test_search_proxy_target() {
+      var hits = SM.results("global", [], [], [], [], 8, compact.routing.groups, [])
+      compare(hits.length, 1)
+      titleBar.pick(hits[0])
+      compare(panel.proxyResult, ["GLOBAL", true])
+      hits = SM.results("amsterdam", [], [], [], [], 8, compact.routing.groups, [])
+      titleBar.pick(hits[0])
+      compare(panel.proxyResult, ["Amsterdam-02", false])
     }
 
     function test_compact_actions() {

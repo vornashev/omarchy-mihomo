@@ -251,7 +251,7 @@ Rectangle {
               width: Math.min(implicitWidth, parent.width * 0.42)
               horizontalAlignment: Text.AlignRight
               text: modelData.header ? "" : root.metaText(modelData)
-              color: modelData.failed ? root.svc.red : Util.alpha(Commons.Color.popups.text, 0.42)
+              color: modelData.failed ? root.svc.red : Tone.faint
               font.pixelSize: Style.font.bodySmall
             }
             MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.pick(modelData) }

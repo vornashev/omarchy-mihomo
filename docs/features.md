@@ -2,7 +2,15 @@
 
 The details behind each part of the widget. The [README](../README.md) covers installing and removing it.
 
+## Routing modes
+
+In Overview or the compact window, choose **Global** (`g`), then pick a node or group. Type to filter long lists. Escape cancels the switch. The widget selects the target in `GLOBAL` before changing mode. Click the displayed route to change the target again. `DIRECT` bypasses the proxy and `REJECT` blocks connections.
+
+Global uses that choice for new connections handled by mihomo. TUN and the system proxy still determine which traffic reaches it. **Direct** bypasses proxies. **Rules** restores routing by the profile and user rules. From the CLI, inspect `omm proxies GLOBAL` and run `omm select GLOBAL "NAME" && omm mode global` with a name from that list.
+
 ## Autofix and notifications
+
+Autofix counts connection outcomes and runs the trial clock only while the core is running in Rules mode. Switching to Global or Direct pauses existing trials until Rules resumes.
 
 When a host keeps failing (3 failures in 5 minutes by default, none successful), the daemon checks it through the profile's groups. A working route goes on trial as a temporary rule: it is kept if the host keeps working and removed if it does not. Only traffic nobody directed is fixed — the final `Match`, or DIRECT by default: anything an explicit rule sent to a group (yours, by domain, process, path or IP, or the subscription's) is left alone, as are local addresses, DNS failures and the hosts and processes (`process:name`) you list. Strict groups (a work VPN) never lose traffic to another group and never receive it; when one goes down you only get a notification. Before a trial rule is kept, the original route is tried again and the rule is dropped if it works. Settings → Automation chooses between showing, suggesting and trying; Settings → Notifications chooses which events notify.
 

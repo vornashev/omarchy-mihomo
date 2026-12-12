@@ -20,10 +20,17 @@ Item {
   function timestamp(ms) {
     return ms ? Qt.formatDateTime(new Date(ms), "hh:mm:ss") + " " : ""
   }
-  function scrollToEnd() { if (follow) list.positionViewAtEnd() }
+  function formatLine(line) {
+    return timestamp(line.timestamp) + "[" + String(line.type || "info").toUpperCase() + "] " + line.payload
+  }
+  function scrollToEnd() {
+    if (!follow) return
+    if (list.contentHeight <= list.height) list.positionViewAtBeginning()
+    else list.positionViewAtEnd()
+  }
   function copyVisible() {
     if (shown.length === 0) return
-    clipboard.text = shown.map(function(l) { return timestamp(l.timestamp) + l.payload }).join("\n")
+    clipboard.text = shown.map(function(l) { return formatLine(l) }).join("\n")
     clipboard.selectAll(); clipboard.copy(); clipboard.deselect()
     if (panel && panel.notify) panel.notify(MihomoI18n.t("logsCopied").arg(shown.length))
   }
@@ -118,8 +125,8 @@ Item {
       objectName: "logList"
       anchors.left: parent.left
       anchors.right: parent.right
+      anchors.top: parent.top
       anchors.bottom: parent.bottom
-      height: Math.min(contentHeight, parent.height - Style.space(24))
       anchors.margins: Style.space(12)
       clip: true
       model: root.shown
@@ -130,13 +137,13 @@ Item {
       delegate: Txt {
         required property var modelData
         width: list.width - Style.space(8)
-        text: root.timestamp(modelData.timestamp) + modelData.payload
+        text: root.formatLine(modelData)
         textFormat: Text.PlainText
         wrapMode: Text.WrapAnywhere
         elide: Text.ElideNone
         lineHeight: 1.45
         font.pixelSize: Style.font.bodySmall
-        color: (modelData.type === "error" || modelData.type === "fatal") ? root.svc.red : (modelData.type === "warning" ? root.svc.yellow : Util.alpha(Commons.Color.popups.text, 0.68))
+        color: (modelData.type === "error" || modelData.type === "fatal") ? Tone.readable(root.svc.red) : (modelData.type === "warning" ? Tone.readable(root.svc.yellow) : Tone.dim)
       }
     }
     Txt { visible: root.shown.length === 0; anchors.centerIn: parent; width: parent.width - Style.space(24); horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: root.emptyText; faint: true }
@@ -159,6 +166,7 @@ Item {
     Item { width: Math.max(0, footer.width - followBtn.width - shortcuts.width); height: 1 }
     Txt {
       id: shortcuts
+      visible: !root.panel || !root.panel.large
       anchors.verticalCenter: parent.verticalCenter
       text: MihomoI18n.t("logsShortcuts")
       faint: true

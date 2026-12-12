@@ -15,7 +15,13 @@ Item {
   readonly property var mine: sets && sets.mine ? sets.mine : []
   readonly property var profile: sets && sets.profile ? sets.profile : []
 
-  function reload() { svc.request("rule_sets.list", null, function(r) { if (r) root.sets = r }) }
+  property string loadError: ""
+  function reload() {
+    svc.request("rule_sets.list", null, function(r, err) {
+      loadError = err ? err.message : (!r ? MihomoI18n.t("loadFailed") : "")
+      if (r) root.sets = r
+    })
+  }
   function act(method, params, key, done) {
     busy = key
     svc.request(method, params, function(r, err) {
@@ -59,6 +65,15 @@ Item {
       width: parent.width - Style.space(8)
       spacing: Style.space(10)
 
+      Banner {
+        visible: root.loadError !== ""
+        width: parent.width
+        tone: "error"
+        toneColor: Commons.Color.urgent
+        text: root.loadError
+        action: MihomoI18n.t("retryLoad")
+        onActionClicked: root.reload()
+      }
       Txt { width: parent.width; text: MihomoI18n.t("ruleSetsHint"); dim: true; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
 
       Row {

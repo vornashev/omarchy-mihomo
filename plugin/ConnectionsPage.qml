@@ -14,7 +14,12 @@ Item {
 
   property var conns: []
   property string search: ""
-  property int cursor: 0
+  property alias cursor: selection.index
+  ListSelection {
+    id: selection
+    items: root.shown
+    onReveal: function(row) { list.positionViewAtIndex(row, ListView.Contain) }
+  }
   property bool paused: false
   property bool confirmCloseAll: false
   readonly property bool typing: filter.input.activeFocus || connMenu.visible
@@ -24,13 +29,17 @@ Item {
     return search === "" || SM.connMatches(c, search.toLowerCase())
   })
 
+  property string loadError: ""
+  property bool loaded: false
   function reload() {
-    svc.request("connections.list", null, function(r) {
-      if (!r) return
+    svc.request("connections.list", null, function(r, err) {
+      loaded = true
+      loadError = err ? err.message : (!r ? MihomoI18n.t("loadFailed") : "")
+      if (!r) { conns = []; return }
       var list = r.connections || []
       list.sort(function(a, b) { return (b.download + b.upload) - (a.download + a.upload) })
       conns = list
-      cursor = Math.min(cursor, Math.max(0, shown.length - 1))
+      if (cursor >= 0) Qt.callLater(selection.showCurrent)
     })
   }
   function closeConn(c) { svc.request("connections.close", { id: c.id }, function() { reload() }) }
@@ -130,7 +139,7 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
       icon: Icons.search
       placeholder: MihomoI18n.t("filter")
-      onTextChanged: root.search = text
+      onTextChanged: { root.search = text; selection.select(0) }
       onAccepted: { input.focus = false; root.panel.forceKeys() }
       onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
     }
@@ -226,7 +235,14 @@ Item {
         Btn { ghost: true; icon: Icons.close; tooltip: MihomoI18n.t("hintCloseConnection"); onClicked: root.closeConn(modelData) }
       }
     }
-    Txt { visible: root.shown.length === 0; anchors.centerIn: parent; text: MihomoI18n.t("noConnections"); dim: true }
+    ListMessage {
+      visible: root.loaded && !root.shown.length
+      title: MihomoI18n.t("noConnections")
+      query: root.search
+      error: root.loadError
+      onReset: filter.text = ""
+      onRetry: root.reload()
+    }
   }
 
   ActionMenu {

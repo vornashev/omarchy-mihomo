@@ -37,8 +37,8 @@ Rectangle {
     if (item.kind === "page") panel.showPage(item.page)
     else if (item.kind === "host") panel.openEditor({ problem: item.problem })
     else if (item.kind === "conn") panel.showConnections(item.query)
-    else if (item.kind === "group" || item.kind === "proxy") panel.showPage("proxies")
-    else if (item.kind === "site") panel.showPage("sites")
+    else if (item.kind === "group" || item.kind === "proxy") panel.showProxy(item.query, item.kind === "group")
+    else if (item.kind === "site") { panel.siteId = item.site.id; panel.showPage("sites") }
     else panel.openRule({ from: "rules", rule: item.rule })
   }
 
@@ -112,6 +112,24 @@ Rectangle {
     anchors.rightMargin: Style.space(14)
     anchors.verticalCenter: parent.verticalCenter
     spacing: Style.space(12)
+    Btn {
+      objectName: "titleNotices"
+      anchors.verticalCenter: parent.verticalCenter
+      ghost: true
+      icon: root.svc.noticesMuted ? Icons.bellOff : Icons.bell
+      tooltip: MihomoI18n.t("nInboxTitle")
+      enabled: root.svc.connected
+      onClicked: root.panel.showPage("notices")
+      Rectangle {
+        visible: (root.svc.unreadNotices || 0) > 0
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.rightMargin: Style.space(3)
+        anchors.topMargin: Style.space(3)
+        width: Style.space(7); height: width; radius: width / 2
+        color: root.svc.noticesMuted ? root.svc.yellow : Commons.Color.accent
+      }
+    }
     Btn {
       objectName: "titleApply"
       anchors.verticalCenter: parent.verticalCenter

@@ -8,6 +8,22 @@ Rectangle {
   property bool compact: false
   readonly property real inset: Style.space(compact ? 2 : 3)
   signal toggled()
+  activeFocusOnTab: true
+  Accessible.role: Accessible.CheckBox
+  Accessible.checkable: true
+  Accessible.checked: checked
+  Accessible.onPressAction: if (enabled) toggled()
+  Keys.onSpacePressed: toggled()
+  Keys.onReturnPressed: toggled()
+  Keys.onEnterPressed: toggled()
+  Rectangle {
+    visible: root.activeFocus
+    anchors.fill: parent
+    anchors.margins: -Style.space(3)
+    color: "transparent"
+    radius: height / 2
+    border.color: Tone.focusRing
+  }
   implicitWidth: Style.space(compact ? 26 : 32)
   implicitHeight: Style.space(compact ? 14 : 18)
   radius: height / 2

@@ -9,7 +9,12 @@ Popup {
   id: root
   objectName: "proxyQuickSwitch"
   property string groupName: ""
+  property string title: MihomoI18n.t("proxyQuickCount").arg(groupName).arg(members.length)
   property var members: []
+  readonly property var filtered: {
+    var q = filter.text.trim().toLowerCase()
+    return q ? members.filter(function(m) { return m.name.toLowerCase().indexOf(q) >= 0 }) : members
+  }
   property string current: ""
   property bool selectable: true
   property bool editable: true
@@ -24,23 +29,29 @@ Popup {
   margins: Style.space(8)
   focus: true
   closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-  implicitHeight: Style.space(8 + 30 + (editable ? 38 : 0) + (selectable ? 24 : 0)) + Math.min(options.contentHeight, Style.space(224))
+  implicitHeight: Style.space(8 + 30 + (editable ? 38 : 0) + (selectable ? 24 : 0)) + filter.height + Math.max(Style.space(28), Math.min(options.contentHeight, Style.space(224)))
   background: MenuSurface {}
   enter: Transition {}
   exit: Transition {}
   function choose() {
-    var member = members[options.currentIndex];
+    var member = filtered[options.currentIndex];
     if (!selectable || !member) return;
     selected(member.name);
     close();
   }
   function move(step) {
-    if (!members.length) return;
-    options.currentIndex = (options.currentIndex + step + members.length) % members.length;
+    if (!filtered.length) return;
+    options.currentIndex = (options.currentIndex + step + filtered.length) % filtered.length;
     options.positionViewAtIndex(options.currentIndex, ListView.Contain);
   }
-  onAboutToShow: options.currentIndex = Math.max(0, members.findIndex(function(m) { return m.name === root.current; }))
-  onOpened: options.forceActiveFocus()
+  onAboutToShow: {
+    filter.text = ""
+    options.currentIndex = Math.max(0, members.findIndex(function(m) { return m.name === root.current }))
+  }
+  onOpened: {
+    if (filter.visible) filter.input.forceActiveFocus()
+    else options.forceActiveFocus()
+  }
   contentItem: Item {
     Keys.onDownPressed: root.move(1)
     Keys.onUpPressed: root.move(-1)
@@ -56,7 +67,7 @@ Popup {
         anchors.right: testButton.left
         anchors.rightMargin: Style.space(6)
         anchors.verticalCenter: parent.verticalCenter
-        text: MihomoI18n.t("proxyQuickCount").arg(root.groupName).arg(root.members.length)
+        text: root.title
         textFormat: Text.PlainText
         font.pixelSize: Style.font.bodySmall
         faint: true
@@ -84,16 +95,37 @@ Popup {
         onClicked: root.testRequested()
       }
     }
+    Field {
+      id: filter
+      objectName: "quickSwitchSearch"
+      visible: root.members.length > 8
+      height: visible ? implicitHeight : 0
+      anchors.top: header.bottom
+      width: parent.width
+      placeholder: MihomoI18n.t("proxyQuickSearch")
+      icon: Icons.search
+      onTextChanged: options.currentIndex = 0
+      onEscaped: root.close()
+    }
+    Txt {
+      visible: !root.filtered.length
+      anchors.top: filter.bottom
+      width: parent.width
+      height: Style.space(28)
+      horizontalAlignment: Text.AlignHCenter
+      text: MihomoI18n.t("proxyNoResults")
+      dim: true
+    }
     ListView {
       id: options
       objectName: "quickSwitchOptions"
-      anchors.top: header.bottom
+      anchors.top: filter.bottom
       anchors.bottom: footer.top
       width: parent.width
       clip: true
       spacing: Style.space(1)
       keyNavigationEnabled: false
-      model: root.members
+      model: root.filtered
       boundsBehavior: Flickable.StopAtBounds
       ScrollIndicator.vertical: ScrollIndicator {}
       delegate: ActionMenuItem {
@@ -105,9 +137,11 @@ Popup {
         marked: modelData.name === root.current
         enabled: root.selectable
         highlighted: options.currentIndex === index
-        detail: modelData.delay === 0 ? MihomoI18n.t("proxyNoResponse") : Models.delayText(modelData.delay, MihomoI18n.t("ms"))
-        detailColor: modelData.delay === 0 ? (root.svc ? root.svc.red : Commons.Color.urgent)
-          : modelData.delay == null ? Util.alpha(Commons.Color.popups.text, 0.42)
+        detail: modelData.name === "DIRECT" ? MihomoI18n.t("withoutProxy")
+          : modelData.name === "REJECT" ? MihomoI18n.t("blockTraffic")
+          : modelData.delay === 0 ? MihomoI18n.t("proxyNoResponse") : Models.delayText(modelData.delay, MihomoI18n.t("ms"))
+        detailColor: modelData.name === "REJECT" || modelData.delay === 0 ? (root.svc ? root.svc.red : Commons.Color.urgent)
+          : modelData.delay == null ? Tone.faint
           : modelData.delay < 150 ? (root.svc ? root.svc.green : Commons.Color.accent) : (root.svc ? root.svc.yellow : Commons.Color.accent)
         onTriggered: { options.currentIndex = index; root.choose(); }
       }

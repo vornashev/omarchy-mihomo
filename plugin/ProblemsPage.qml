@@ -17,6 +17,7 @@ Item {
   property var counts: ({ "new": 0, "visible": 0, "hidden": 0 })
   property var ignores: []
   property int cursor: 0
+  property string loadError: ""
   property bool loading: false
   property int requestRevision: 0
   property bool ready: false
@@ -37,7 +38,8 @@ Item {
     svc.request("problems.list", q, function(r, err) {
       if (revision !== requestRevision) return
       loading = false
-      if (err || !r) { if (err) panel.notify(err.message); return }
+      loadError = err ? err.message : (!r ? MihomoI18n.t("loadFailed") : "")
+      if (!r || err) { items = []; return }
       items = r.items
       counts = r.counts
     })
@@ -222,7 +224,8 @@ Item {
     Banner {
       width: parent.width
       tone: "info"
-      text: root.svc.automation && root.svc.automation.autofix && root.svc.automation.mode === "trial" ? MihomoI18n.t("autofixHint") : MihomoI18n.t("diagnosisHint")
+      text: root.svc.mode === "global" || root.svc.mode === "direct" ? MihomoI18n.t("rulesInactive")
+        : root.svc.automation && root.svc.automation.autofix && root.svc.automation.mode === "trial" ? MihomoI18n.t("autofixHint") : MihomoI18n.t("diagnosisHint")
       action: root.svc.automation ? MihomoI18n.t("navSettings") : ""
       onActionClicked: { root.panel.settingsTab = "auto"; root.panel.showPage("settings") }
     }
@@ -345,12 +348,20 @@ Item {
       }
     }
 
-    Column {
-      visible: root.items.length === 0 && !root.loading
-      anchors.centerIn: parent
-      spacing: Style.space(6)
-      Txt { anchors.horizontalCenter: parent.horizontalCenter; text: Icons.check; color: root.svc.green; font.pixelSize: Style.font.display }
-      Txt { anchors.horizontalCenter: parent.horizontalCenter; text: root.tab === "new" ? MihomoI18n.t("noNewProblems") : MihomoI18n.t("noProblems"); dim: true }
+    ListMessage {
+      visible: !root.items.length && !root.loading && !searchTimer.running
+      title: MihomoI18n.t(root.tab === "new" ? "noNewProblems" : "noProblems")
+      filtered: !!root.kind || !!root.search || root.tab === "hidden"
+      query: root.search
+      error: root.loadError
+      icon: Icons.check
+      iconColor: root.svc.green
+      onReset: {
+        searchField.text = ""
+        root.kind = ""
+        if (root.tab === "hidden") root.tab = "all"
+      }
+      onRetry: root.reload()
     }
   }
 
@@ -366,6 +377,7 @@ Item {
       Txt { text: MihomoI18n.t("problemRecovered"); faint: true; font.pixelSize: Style.font.bodySmall }
     }
     Flow {
+      visible: !root.panel.large
       width: parent.width
       spacing: Style.space(14)
       Repeater {

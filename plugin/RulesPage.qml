@@ -12,17 +12,23 @@ Item {
 
   property string tab: "all"   // all | direct | proxy | off
   property string search: ""
+  property string loadError: ""
+  property bool loaded: false
   property var rules: []
   property var history: []
+  property string historyError: ""
+  property bool historyLoaded: false
   property bool showHistory: false
   property bool showSets: false
+  property bool showCore: false
   property bool showExplain: false
   property bool explaining: false
   property var explainResult: null
-  onShowHistoryChanged: if (showHistory) showSets = false
-  onShowSetsChanged: if (showSets) showHistory = false
+  onShowHistoryChanged: { pendingRollback = null; if (showHistory) { showSets = false; showCore = false } }
+  onShowSetsChanged: if (showSets) { showHistory = false; showCore = false }
+  onShowCoreChanged: if (showCore) { showHistory = false; showSets = false }
   property int cursor: 0
-  readonly property bool typing: (showSets && ruleSetsPanel.typing) || searchField.input.activeFocus || (showExplain && explainField.input.activeFocus)
+  readonly property bool typing: (showSets && ruleSetsPanel.typing) || (showCore && coreRulesPanel.typing) || searchField.input.activeFocus || (showExplain && explainField.input.activeFocus)
 
   readonly property var shown: rules.filter(function(r) {
     if (tab === "direct" && !(r.enabled && (r.effective_target || r.target) === "DIRECT")) return false
@@ -39,11 +45,17 @@ Item {
 
   function reload() {
     svc.request("rules.list", null, function(r, err) {
-      if (err || !r) return
+      loaded = true
+      loadError = err ? err.message : (!r ? MihomoI18n.t("loadFailed") : "")
+      if (loadError) { rules = []; return }
       rules = r.items
       cursor = Math.min(cursor, Math.max(0, shown.length - 1))
     })
-    svc.request("rules.history", { limit: 30 }, function(h) { if (h) history = h })
+    svc.request("rules.history", { limit: 30 }, function(h, err) {
+      historyLoaded = true
+      historyError = err ? err.message : (!h ? MihomoI18n.t("loadFailed") : "")
+      history = h || []
+    })
   }
 
   function after(r, err) {
@@ -81,8 +93,30 @@ Item {
     return parts.join(" · ")
   }
 
+  property int historyCursor: 0
+  property var pendingRollback: null
+  Timer { id: confirmRollback; interval: 4000; onTriggered: root.pendingRollback = null }
+  onHistoryChanged: { historyCursor = 0; pendingRollback = null }
+  onHistoryCursorChanged: pendingRollback = null
+  function requestRollback(index) {
+    var change = history[index]
+    if (!showHistory || !change || index <= 0) return
+    historyCursor = index
+    if (pendingRollback !== change.id) {
+      pendingRollback = change.id
+      confirmRollback.restart()
+      return
+    }
+    pendingRollback = null
+    rollbackTo(change)
+  }
   function move(dx, dy) {
-    if (showHistory || showSets) return
+    if (showHistory) {
+      historyCursor = Math.max(0, Math.min(history.length - 1, historyCursor + dy))
+      historyList.positionViewAtIndex(historyCursor, ListView.Contain)
+      return
+    }
+    if (showSets || showCore) return
     if (dx !== 0) {
       var tabs = ["all", "direct", "proxy", "off"]
       tab = tabs[(tabs.indexOf(tab) + dx + tabs.length) % tabs.length]
@@ -94,11 +128,18 @@ Item {
   function edit(rule) { panel.openRule({ from: "rules", rule: rule }) }
   function add() { panel.openRule({ from: "rules" }) }
   function duplicate(rule) { panel.openRule({ from: "rules", rule: rule, duplicate: true }) }
-  function activate() { if (!showHistory && !showSets && shown[cursor]) edit(shown[cursor]) }
-  function remove() { if (!showHistory && !showSets && shown[cursor]) del(shown[cursor]) }
+  function activate() {
+    if (showHistory) requestRollback(historyCursor)
+    else if (!showSets && !showCore && shown[cursor]) edit(shown[cursor])
+  }
+  function remove() { if (!showHistory && !showSets && !showCore && shown[cursor]) del(shown[cursor]) }
   function textKey(t) {
     if (t === "H") { showHistory = !showHistory; return }
     if (t === "?") { showExplain = !showExplain; if (showExplain) explainField.input.forceActiveFocus(); return }
+    if (showCore) {
+      if (t === "/") coreRulesPanel.focusSearch()
+      return
+    }
     if (showHistory || showSets) return
     if (t === "/") searchField.input.forceActiveFocus()
     else if (t === " " || t === "o") { if (shown[cursor]) toggle(shown[cursor]) }
@@ -123,12 +164,12 @@ Item {
 
     Row {
       width: parent.width
-      spacing: Style.space(10)
+      spacing: Style.space(8)
       Column {
-        width: parent.width - explainBtn.width - histBtn.width - setsBtn.width - Style.space(30)
+        width: Math.max(Style.space(80), parent.width - explainBtn.width - addBtn.width - parent.spacing * 2)
         spacing: Style.space(3)
         Txt { text: MihomoI18n.t("rulesTitle"); bold: true; font.pixelSize: Style.font.heading }
-        Txt { text: MihomoI18n.t("rulesSubtitle").arg(root.rules.length); dim: true; font.pixelSize: Style.font.body }
+        Txt { width: parent.width; elide: Text.ElideRight; text: MihomoI18n.t("rulesSubtitle").arg(root.rules.length); dim: true; font.pixelSize: Style.font.body }
       }
       Btn {
         id: explainBtn
@@ -143,49 +184,69 @@ Item {
           if (root.showExplain) Qt.callLater(function() { explainField.input.forceActiveFocus() })
         }
       }
-      Btn { id: setsBtn; objectName: "ruleSetsBtn"; anchors.verticalCenter: parent.verticalCenter; icon: Icons.sets; text: MihomoI18n.t("ruleSets"); primary: root.showSets; onClicked: root.showSets = !root.showSets }
-      Btn { id: histBtn; anchors.verticalCenter: parent.verticalCenter; icon: Icons.history; text: MihomoI18n.t("history"); onClicked: root.showHistory = !root.showHistory }
+      Btn {
+        id: addBtn
+        objectName: "addRule"
+        anchors.verticalCenter: parent.verticalCenter
+        icon: Icons.add
+        text: MihomoI18n.t("addRule")
+        keyHint: "N"
+        onClicked: root.add()
+      }
+    }
+
+    Seg {
+      objectName: "ruleSections"
+      current: root.showCore ? "profile" : root.showSets ? "sets" : root.showHistory ? "history" : "mine"
+      model: [
+        { key: "mine", label: MihomoI18n.t("rulesMine") },
+        { key: "profile", label: MihomoI18n.t("rulesProfile") },
+        { key: "sets", label: MihomoI18n.t("rulesSets") },
+        { key: "history", label: MihomoI18n.t("history") }
+      ]
+      onPicked: function(k) {
+        root.showHistory = k === "history"
+        root.showCore = k === "profile"
+        root.showSets = k === "sets"
+      }
+    }
+
+    Banner {
+      objectName: "rulesInactive"
+      width: parent.width
+      visible: root.svc.mode === "global" || root.svc.mode === "direct"
+      text: MihomoI18n.t("rulesInactive")
     }
 
     Item {
+      visible: !root.showCore && !root.showHistory && !root.showSets
       width: parent.width
-      height: Math.max(seg.height, addBtn.height)
-    Seg {
-      id: seg
-      anchors.verticalCenter: parent.verticalCenter
-      current: root.tab
-      model: [
-        { key: "all", label: MihomoI18n.t("tabAll") + " " + root.rules.length },
-        { key: "direct", label: "DIRECT " + root.rules.filter(function(r) { return r.enabled && (r.effective_target || r.target) === "DIRECT" }).length },
-        { key: "proxy", label: MihomoI18n.t("tabProxy") + " " + root.rules.filter(function(r) { return r.enabled && (r.effective_target || r.target) !== "DIRECT" }).length },
-        { key: "off", label: MihomoI18n.t("tabOff") + " " + root.rules.filter(function(r) { return !r.enabled }).length }
-      ]
-      onPicked: function(k) { root.tab = k }
-    }
-    Field {
-      id: searchField
-      objectName: "rulesSearchField"
-      visible: !root.showHistory && !root.showSets
-      anchors.right: addBtn.left
-      anchors.rightMargin: Style.space(8)
-      anchors.verticalCenter: parent.verticalCenter
-      width: Math.max(Style.space(100), Math.min(Style.space(180), parent.width - seg.width - addBtn.width - Style.space(16)))
-      icon: Icons.search
-      placeholder: MihomoI18n.t("filter")
-      onTextChanged: { root.search = text; root.cursor = 0 }
-      onAccepted: { input.focus = false; root.panel.forceKeys() }
-      onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
-    }
-    Btn {
-      id: addBtn
-      objectName: "addRule"
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      icon: Icons.add
-      text: MihomoI18n.t("addRule")
-      keyHint: "N"
-      onClicked: root.add()
-    }
+      height: visible ? Math.max(seg.height, searchField.height) : 0
+      Seg {
+        id: seg
+        anchors.verticalCenter: parent.verticalCenter
+        current: root.tab
+        model: [
+          { key: "all", label: MihomoI18n.t("tabAll") + " " + root.rules.length },
+          { key: "direct", label: "DIRECT " + root.rules.filter(function(r) { return r.enabled && (r.effective_target || r.target) === "DIRECT" }).length },
+          { key: "proxy", label: MihomoI18n.t("tabProxy") + " " + root.rules.filter(function(r) { return r.enabled && (r.effective_target || r.target) !== "DIRECT" }).length },
+          { key: "off", label: MihomoI18n.t("tabOff") + " " + root.rules.filter(function(r) { return !r.enabled }).length }
+        ]
+        onPicked: function(k) { root.tab = k }
+      }
+      Field {
+        id: searchField
+        objectName: "rulesSearchField"
+        visible: !root.showHistory && !root.showSets && !root.showCore
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(Style.space(100), Math.min(Style.space(180), parent.width - seg.width - Style.space(16)))
+        icon: Icons.search
+        placeholder: MihomoI18n.t("filter")
+        onTextChanged: { root.search = text; root.cursor = 0 }
+        onAccepted: { input.focus = false; root.panel.forceKeys() }
+        onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
+      }
     }
 
     Rectangle {
@@ -237,7 +298,7 @@ Item {
     }
 
     Banner {
-      visible: root.orphanRules.length > 0
+      visible: !root.showCore && !root.showHistory && !root.showSets && root.orphanRules.length > 0
       width: parent.width
       tone: "warn"
       toneColor: root.svc.yellow
@@ -250,7 +311,7 @@ Item {
 
   ListView {
     id: list
-    visible: !root.showHistory && !root.showSets
+    visible: !root.showHistory && !root.showSets && !root.showCore
     anchors.top: head.bottom
     anchors.topMargin: Style.space(10)
     anchors.left: parent.left
@@ -274,12 +335,15 @@ Item {
       onEditClicked: root.edit(modelData)
       onRemoveClicked: root.del(modelData)
     }
-    Column {
-      visible: root.shown.length === 0
-      anchors.centerIn: parent
-      spacing: Style.space(6)
-      Txt { anchors.horizontalCenter: parent.horizontalCenter; text: MihomoI18n.t("noRules"); dim: true }
-      Txt { anchors.horizontalCenter: parent.horizontalCenter; text: MihomoI18n.t("noRulesHint"); faint: true; font.pixelSize: Style.font.body }
+    ListMessage {
+      visible: root.loaded && !root.shown.length
+      title: MihomoI18n.t("noRules")
+      hint: MihomoI18n.t("noRulesHint")
+      error: root.loadError
+      query: root.search
+      filtered: !!root.search || root.tab !== "all"
+      onReset: { searchField.text = ""; root.tab = "all" }
+      onRetry: root.reload()
     }
   }
 
@@ -292,6 +356,15 @@ Item {
     panel: root.panel
   }
 
+  CoreRulesPanel {
+    id: coreRulesPanel
+    objectName: "coreRulesPanel"
+    visible: root.showCore
+    anchors.fill: list
+    svc: root.svc
+    panel: root.panel
+  }
+
   ListView {
     id: historyList
     visible: root.showHistory
@@ -299,13 +372,20 @@ Item {
     clip: true
     spacing: Style.space(2)
     model: root.history
+    ListMessage {
+      visible: root.historyLoaded && !root.history.length
+      title: MihomoI18n.t("noChanges")
+      error: root.historyError
+      onRetry: root.reload()
+    }
     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
     delegate: Rectangle {
       required property var modelData
+      required property int index
       width: historyList.width - Style.space(6)
       height: Style.space(34)
       radius: Style.cornerRadius
-      color: hm.containsMouse ? Util.alpha(Commons.Color.popups.text, 0.04) : "transparent"
+      color: index === root.historyCursor ? Style.hoverFillFor(Commons.Color.popups.text, Commons.Color.accent) : hm.hovered ? Util.alpha(Commons.Color.popups.text, 0.04) : "transparent"
       function describe(s) {
         if (!s) return "—"
         return s.value + " → " + s.target + (s.enabled === false ? " (" + MihomoI18n.t("off") + ")" : "")
@@ -317,17 +397,19 @@ Item {
         Txt { text: "#" + modelData.id; faint: true; width: Style.space(36) }
         Txt { text: MihomoI18n.action(modelData.action); bold: true; width: Style.space(90) }
         Txt { text: root.svc.ago(modelData.at); dim: true; width: Style.space(90); font.pixelSize: Style.font.body }
-        Txt { text: parent.parent.describe(modelData.before) + "  ⇒  " + parent.parent.describe(modelData.after); width: historyList.width - Style.space(380); font.pixelSize: Style.font.body }
+        Txt { text: parent.parent.describe(modelData.before) + "  ⇒  " + parent.parent.describe(modelData.after); width: Math.max(0, historyList.width - Style.space(464)); font.pixelSize: Style.font.body }
       }
       Btn {
         anchors.right: parent.right; anchors.rightMargin: Style.space(6)
         anchors.verticalCenter: parent.verticalCenter
-        visible: hm.containsMouse
+        visible: index > 0 && (hm.hovered || index === root.historyCursor)
         icon: Icons.undo
-        text: MihomoI18n.t("rollbackHere")
-        onClicked: root.rollbackTo(modelData)
+        text: MihomoI18n.t(root.pendingRollback === modelData.id ? "historyConfirm" : "historyCount").arg(index)
+        tooltip: MihomoI18n.t("rollbackHere") + " #" + modelData.id
+        onClicked: root.requestRollback(index)
       }
-      MouseArea { id: hm; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+      HoverHandler { id: hm }
+      TapHandler { onTapped: root.historyCursor = index }
     }
   }
 

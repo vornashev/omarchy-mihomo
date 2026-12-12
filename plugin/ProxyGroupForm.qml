@@ -241,6 +241,8 @@ Column {
         }
         Field {
           width: Style.space(80)
+          input.objectName: "proxy-input-tolerance"
+          invalid: !input.acceptableInput
           text: String(root.draft.tolerance === undefined ? 50 : root.draft.tolerance)
           input.validator: IntValidator {
             bottom: 0

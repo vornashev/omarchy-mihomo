@@ -30,9 +30,10 @@ Rectangle {
         cb({
           current: "p1",
           root: "/tmp/omm-test",
+          global_overrides: ["merge.yaml"],
           items: [
-            { id: "p1", name: "Local Config", source: { type: "local" }, updated: 1700000000, draft: false },
-            { id: "p2", name: "My Sub", source: { type: "remote", url: "https://example.test/sub" }, updated: 1700000000, draft: false }
+            { id: "p1", name: "Local Config", source: { type: "local" }, updated: 1700000000, draft: false, overrides: ["merge.yaml", "rules.yaml"] },
+            { id: "p2", name: "My Sub", source: { type: "remote", url: "https://example.test/sub" }, updated: 1700000000, draft: false, overrides: [] }
           ]
         }, null)
       } else if (method === "profiles.export") {
@@ -102,6 +103,21 @@ Rectangle {
       compare(mockService.calls.filter(function(c) { return c.method === "profiles.update" }).length, 1)
     }
 
+    function test_profile_menu() {
+      var page = createTemporaryObject(pageComponent, scene)
+      wait(30)
+      var menu = findChild(page, "profileActions")
+      mouseClick(findChild(page, "profileActionsBtn0"))
+      tryVerify(function() { return menu.opened })
+      verify(!menu.itemAt(menu.count - 1).enabled)
+      menu.close()
+      mouseClick(findChild(page, "profileActionsBtn1"))
+      tryVerify(function() { return menu.opened })
+      verify(menu.itemAt(menu.count - 1).enabled)
+      compare(menu.itemAt(0).text, Plugin.MihomoI18n.t("profileSubscription"))
+      menu.close()
+    }
+
     function test_edit_meta_and_two_step_delete() {
       var page = createTemporaryObject(pageComponent, scene)
       tryCompare(page.items, "length", 2)
@@ -125,6 +141,16 @@ Rectangle {
       compare(mockService.calls.filter(function(c) { return c.method === "profiles.remove" }).length, 0)
       page.requestDelete(page.items[1])
       compare(mockService.calls.filter(function(c) { return c.method === "profiles.remove" }).length, 1)
+    }
+
+    function test_override_badges_reflect_non_empty_files() {
+      var page = createTemporaryObject(pageComponent, scene)
+      tryCompare(page.items, "length", 2)
+      waitForRendering(page)
+      compare(page.globalOverrides.length, 1)
+      verify(findChild(page, "globalOverridesBtn").text.indexOf("1") !== -1)
+      verify(findChild(page, "profileOverridesChip0").visible)
+      verify(!findChild(page, "profileOverridesChip1").visible)
     }
   }
 }

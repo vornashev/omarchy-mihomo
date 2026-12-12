@@ -308,6 +308,17 @@ Rectangle {
       mockService.offline = false;
       mockPanel.proxyDraft = null;
     }
+    function test_show_search_result() {
+      var p = createTemporaryObject(pageComponent, scene);
+      p.failedOnly = true;
+      p.showResult("FI", false);
+      verify(!p.group && !p.failedOnly);
+      compare(p.search, "FI");
+      compare(p.visibleItems.length, 1);
+      p.showResult("GLOBAL", true);
+      verify(p.group);
+      compare(p.search, "GLOBAL");
+    }
     function test_group_action_menu_shortcuts() {
       var p = createTemporaryObject(pageComponent, scene);
       wait(30);
@@ -386,6 +397,21 @@ Rectangle {
         return c.method;
       }), ["proxies.select", "proxies.list"]);
     }
+    function test_providers_never_act_on_hidden_nodes() {
+      var p = createTemporaryObject(pageComponent, scene)
+      p.switchTab(false)
+      verify(p.visibleItems.length > 0)
+      p.showProviders = true
+      p.remove()
+      p.activate()
+      verify(!p.deleting)
+      compare(p.stage, "list")
+    }
+    function test_mask_nested_changes() {
+      var value = Nodes.display([{ "private-key": "priv", name: "test", uuid: "sensitive" }], "peers")
+      verify(value.indexOf("sensitive") < 0 && value.indexOf('"priv"') < 0)
+      verify(value.indexOf("test") >= 0)
+    }
     function test_lists_editor_and_filter() {
       var p = createTemporaryObject(pageComponent, scene);
       verify(p);
@@ -445,7 +471,9 @@ Rectangle {
       verify(p.rows[0].selected);
       verify(!p.rows[1].selected);
       verify(!p.rows[2].selected);
+      compare(p.totals, Plugin.MihomoI18n.t("importTotals").arg(1).arg(0).arg(2));
       p.changeRow(0, "action", "replace");
+      compare(p.replacements, ["FI"]);
       p.memberOf = ["G"];
       p.commit();
       var call = mockService.calls[mockService.calls.length - 1];
@@ -567,6 +595,13 @@ Rectangle {
     function test_typing_keeps_focus_and_validates_numbers() {
       var e = createTemporaryObject(editorComponent, scene);
       wait(30);
+      verify(findChild(e, "proxySave").enabled);
+      e.original = "FI";
+      verify(!findChild(e, "proxySave").enabled);
+      e.setField("port", 444);
+      verify(findChild(e, "proxySave").enabled);
+      e.setField("port", 443);
+      verify(!findChild(e, "proxySave").enabled);
       var name = findChild(e, "proxy-input-name");
       verify(name);
       name.forceActiveFocus();
@@ -585,7 +620,10 @@ Rectangle {
       compare(e.draft.port, 8443);
       keyClick(Qt.Key_X);
       verify(e.issues.port !== "");
+      e.section = "advanced";
       e.save();
+      compare(e.section, "basic");
+      tryVerify(function() { return port.activeFocus });
       compare(e.error, Plugin.MihomoI18n.t("proxyFixFields"));
     }
     function test_group_modes_and_sections() {
@@ -692,6 +730,7 @@ Rectangle {
       compareForm.start();
       compare(probes, 30);
       compare(compareForm.results.map(row => row.name), ["B", "A"]);
+      verify(compareForm.winner().indexOf("DC2") >= 0);
       compare(compareForm.results[1].cells[1].percent, 100);
       compare(compareForm.results[1].cells[1].ms, null);
       compare(editor.dirty, false);

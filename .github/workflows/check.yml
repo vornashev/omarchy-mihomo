@@ -16,7 +16,7 @@ jobs:
       - name: Shell syntax check
         run: |
           shopt -s globstar
-          bash -n packaging/**/*.sh scripts/*.sh tests/*.sh
+          for file in packaging/**/*.sh scripts/*.sh tests/*.sh; do bash -n "$file"; done
       - name: Check Linux TUN DNS permissions
         run: bash tests/tun-dns.sh
       - name: Version sync check
@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

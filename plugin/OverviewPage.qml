@@ -16,10 +16,11 @@ Item {
   // The last hour from the traffic history: totals per minute, top apps.
   property var hour: null
   property bool updating: false
-  readonly property bool typing: false
+  readonly property bool typing: routing ? routing.picking : false
   // The large window shows a dashboard with more on it.
   readonly property bool wide: panel && panel.large === true
-  property var groups: []
+  readonly property var routing: wide && dashboard.item ? dashboard.item.routing : modeSeg
+  readonly property var groups: routing ? routing.selectors : []
   // Own rules: { count, hits }.
   property var rules: null
 
@@ -32,9 +33,6 @@ Item {
     svc.request("problems.list", { only_new: !wide, limit: wide ? 8 : 3 }, function(r) { if (r) recent = r.items })
     svc.request("connections.list", null, function(r) { connCount = r && r.connections ? r.connections.length : 0 })
     if (!wide) return
-    svc.request("proxies.list", null, function(r) {
-      if (r) groups = r.filter(function(g) { return g.kind === "Selector" && g.name !== "GLOBAL" })
-    })
     svc.request("rules.list", null, function(r) {
       if (!r) return
       var hits = 0
@@ -55,11 +53,9 @@ Item {
   }
 
   function textKey(t) {
-    if (t === "r") svc.request("mode.set", { mode: "rule" }, null)
-    else if (t === "g") svc.request("mode.set", { mode: "global" }, null)
-    else if (t === "d") svc.request("mode.set", { mode: "direct" }, null)
-    else if (t === "t") svc.request("tun.set", { enable: !svc.tun }, null)
+    if (t === "t") svc.request("tun.set", { enable: !svc.tun }, null)
     else if (t === "u") updateProfile()
+    else routing.textKey(t)
   }
 
   function reloadHour() {
@@ -77,6 +73,7 @@ Item {
   }
 
   Loader {
+    id: dashboard
     anchors.fill: parent
     active: root.wide
     sourceComponent: OverviewDashboard { page: root }
@@ -117,7 +114,7 @@ Item {
         model: [
           [MihomoI18n.t("statDown"), root.svc.formatRate(root.svc.traffic.down), root.hour ? MihomoI18n.t("statHour").arg(root.svc.formatBytes(root.hour.total.down)) : "", "traffic", "down"],
           [MihomoI18n.t("statUp"), root.svc.formatRate(root.svc.traffic.up), root.hour ? MihomoI18n.t("statHour").arg(root.svc.formatBytes(root.hour.total.up)) : "", "traffic", "up"],
-          [MihomoI18n.t("statConns"), String(root.connCount), "", ""],
+          [MihomoI18n.t("statConns"), String(root.connCount), "", "connections"],
           [MihomoI18n.t("statNew"), String(root.svc.newProblems), MihomoI18n.t("statNewSub").arg(root.svc.problemCounts.visible), "problems"]
         ]
         Rectangle {
@@ -196,10 +193,11 @@ Item {
     Row {
       spacing: Style.space(16)
       Txt { text: MihomoI18n.t("modeLabel"); dim: true; width: Style.space(120); anchors.verticalCenter: parent.verticalCenter }
-      Seg {
-        current: root.svc.mode
-        model: [{ key: "rule", label: MihomoI18n.mode("rule") }, { key: "global", label: MihomoI18n.mode("global") }, { key: "direct", label: MihomoI18n.mode("direct") }]
-        onPicked: function(k) { root.svc.request("mode.set", { mode: k }, null) }
+      RoutingMode {
+        id: modeSeg
+        objectName: "normalMode"
+        svc: root.svc
+        panel: root.panel
       }
     }
 
@@ -211,7 +209,7 @@ Item {
         Txt { text: "TUN" }
         Txt { text: MihomoI18n.t("tunHint"); dim: true; font.pixelSize: Style.font.bodySmall }
       }
-      Mihomo.Switch { id: tunSwitch; anchors.verticalCenter: parent.verticalCenter; checked: root.svc.tun; onToggled: root.svc.request("tun.set", { enable: !root.svc.tun }, null) }
+      Mihomo.Switch { id: tunSwitch; Accessible.name: "TUN"; anchors.verticalCenter: parent.verticalCenter; checked: root.svc.tun; onToggled: root.svc.request("tun.set", { enable: !root.svc.tun }, null) }
     }
 
     SystemProxyControl { width: parent.width; svc: root.svc }

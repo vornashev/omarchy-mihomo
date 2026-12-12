@@ -135,7 +135,7 @@ Item {
           Txt {
             readonly property var d: groupBox.nowMember ? groupBox.nowMember.delay : null
             text: d === null || d === undefined ? "—" : (d === 0 ? MihomoI18n.t("timeout") : d + " " + MihomoI18n.t("ms"))
-            color: d === null || d === undefined ? Util.alpha(Commons.Color.popups.text, 0.42) : (d === 0 ? root.svc.red : (d < 400 ? root.svc.green : root.svc.yellow))
+            color: d === null || d === undefined ? Tone.faint : (d === 0 ? root.svc.red : (d < 400 ? root.svc.green : root.svc.yellow))
             font.pixelSize: Style.font.body
             anchors.verticalCenter: parent.verticalCenter
           }
@@ -180,7 +180,7 @@ Item {
               Rectangle {
                 width: Style.space(6); height: width; radius: width / 2
                 anchors.verticalCenter: parent.verticalCenter
-                color: d === null || d === undefined ? Commons.Color.muted : (d === 0 ? root.svc.red : (d < 400 ? root.svc.green : root.svc.yellow))
+                color: d === null || d === undefined ? Tone.faint : (d === 0 ? root.svc.red : (d < 400 ? root.svc.green : root.svc.yellow))
               }
               Txt { text: modelData.name; bold: isNow; width: parent.width - Style.space(14) }
             }

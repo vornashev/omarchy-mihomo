@@ -2,6 +2,8 @@
 
 /apps/macos/.build
 /apps/macos/.swiftpm
+/apps/browser-extension/node_modules
+/apps/browser-extension/dist
 .DS_Store
 
 # Design sources stay local (design.figcraft is edited in FigCraft)

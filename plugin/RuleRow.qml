@@ -16,7 +16,7 @@ Rectangle {
   readonly property bool orphan: !!rule.orphan
   readonly property bool on: !!rule.enabled
   readonly property string effectiveTarget: rule.effective_target || rule.target || ""
-  readonly property color targetColor: orphan ? (svc ? svc.yellow : Commons.Color.urgent) : (!on ? Commons.Color.muted : (effectiveTarget === "DIRECT" ? (svc ? svc.green : Commons.Color.accent) : Commons.Color.accent))
+  readonly property color targetColor: orphan ? (svc ? svc.yellow : Commons.Color.urgent) : (!on ? Tone.faint : (effectiveTarget === "DIRECT" ? (svc ? svc.green : Commons.Color.accent) : Commons.Color.accent))
 
   implicitHeight: Style.space(46)
   radius: Style.cornerRadius
@@ -28,6 +28,7 @@ Rectangle {
 
   Mihomo.Switch {
     id: sw
+    Accessible.name: String(root.rule.value || root.effectiveTarget)
     anchors.left: parent.left; anchors.leftMargin: Style.space(10)
     anchors.verticalCenter: parent.verticalCenter
     compact: true
@@ -54,7 +55,7 @@ Rectangle {
     Txt {
       width: parent.width
       dim: !root.orphan
-      color: root.orphan ? root.targetColor : Util.alpha(Commons.Color.popups.text, 0.68)
+      color: root.orphan ? root.targetColor : Tone.dim
       font.pixelSize: Style.font.body
       text: {
         if (root.orphan) return MihomoI18n.t("orphanRow")

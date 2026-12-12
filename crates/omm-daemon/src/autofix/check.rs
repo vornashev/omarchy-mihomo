@@ -96,7 +96,7 @@ pub async fn check(state: Arc<State>, host: String) {
         if let Some(fix) = fix.filter(|f| f.state == FixState::Unreachable) {
             publish(&state, &fix);
             if mode != Mode::Show {
-                notice(&state, &fix);
+                notice_quiet(&state, &fix);
             }
         }
         return;
@@ -109,6 +109,8 @@ pub async fn check(state: Arc<State>, host: String) {
     });
     let Some(fix) = fix else { return };
     match mode {
+        // The user can switch modes while the probes are in flight.
+        Mode::Trial if !state.autofix.lock().unwrap().rules_active => publish(&state, &fix),
         Mode::Trial => {
             if let Err(e) = start_trial(&state, &host, &best, true).await {
                 tracing::warn!(host, "autofix: applying {best}: {}", e.message);

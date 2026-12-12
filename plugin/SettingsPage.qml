@@ -18,7 +18,8 @@ Item {
   property bool confirmBackupImport: false
   readonly property bool typing: portField.input.activeFocus || intervalField.input.activeFocus || automation.typing || core.typing || dnsPage.typing || backupPath.input.activeFocus || backupSaveDialog.visible || backupOpenDialog.visible
 
-  function reload() { svc.request("settings.get", null, function(r) { if (r) { s = r; portField.text = String(r["mixed-port"]); intervalField.text = String(r["update-interval-hours"]) } }) }
+  function move(dx, dy) { if (dx) pageTabs.step(dx) }
+  function reload() { svc.request("settings.get", null, function(r) { if (r) s = r }) }
 
   function save(patch) {
     saving = true
@@ -145,6 +146,7 @@ Item {
       Txt { text: MihomoI18n.t("settingsSubtitle"); dim: true; font.pixelSize: Style.font.body }
     }
     Seg {
+      id: pageTabs
       current: root.panel.settingsTab
       model: [{ key: "main", label: MihomoI18n.t("settingsTabMain") }, { key: "auto", label: MihomoI18n.t("settingsTabAuto") }, { key: "notify", label: MihomoI18n.t("settingsTabNotify") }, { key: "core", label: MihomoI18n.t("settingsTabCore") }, { key: "dns", label: "DNS" }]
       onPicked: function(k) { root.panel.settingsTab = k }
@@ -280,9 +282,10 @@ Item {
         }
         Mihomo.Switch {
           id: sw
+          Accessible.name: modelData.label
           anchors.verticalCenter: parent.verticalCenter
           enabled: !root.saving
-          checked: modelData.on
+          checked: !!modelData.on
           onToggled: {
             var p = {}
             if (modelData.key === "tun") p.tun = { enable: !modelData.on }
@@ -319,6 +322,7 @@ Item {
       Item { width: Style.space(12); height: 1 }
       Mihomo.Switch {
         id: trafficSwitch
+        Accessible.name: MihomoI18n.t("trafficSettings")
         anchors.verticalCenter: parent.verticalCenter
         checked: root.traffic === null || root.traffic.enabled
         onToggled: root.svc.request("traffic.set", { enabled: !(root.traffic === null || root.traffic.enabled) }, function(r) { if (r) root.traffic = r })
@@ -338,14 +342,33 @@ Item {
     Row {
       spacing: Style.space(16)
       Txt { text: MihomoI18n.t("mixedPort"); width: Style.space(200); anchors.verticalCenter: parent.verticalCenter }
-      Field { id: portField; width: Style.space(100); onAccepted: { var n = parseInt(text); if (n > 0 && n < 65536) root.save({ "mixed-port": n }); input.focus = false; root.panel.forceKeys() } onEscaped: { input.focus = false; root.panel.forceKeys() } }
+      NumberSetting {
+        id: portField
+        objectName: "portField"
+        Accessible.name: MihomoI18n.t("mixedPort")
+        width: Style.space(126)
+        panel: root.panel
+        applied: root.s ? root.s["mixed-port"] : null
+        minimum: 1
+        maximum: 65535
+        onSubmit: function(n) { root.save({ "mixed-port": n }) }
+      }
       Txt { text: MihomoI18n.t("enterToSave"); faint: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
     }
 
     Row {
       spacing: Style.space(16)
       Txt { text: MihomoI18n.t("updateInterval"); width: Style.space(200); anchors.verticalCenter: parent.verticalCenter }
-      Field { id: intervalField; width: Style.space(100); onAccepted: { var n = parseInt(text); if (n >= 0) root.save({ "update-interval-hours": n }); input.focus = false; root.panel.forceKeys() } onEscaped: { input.focus = false; root.panel.forceKeys() } }
+      NumberSetting {
+        id: intervalField
+        objectName: "intervalField"
+        Accessible.name: MihomoI18n.t("updateInterval")
+        width: Style.space(150)
+        panel: root.panel
+        applied: root.s ? root.s["update-interval-hours"] : null
+        minimum: 0
+        onSubmit: function(n) { root.save({ "update-interval-hours": n }) }
+      }
       Txt { text: MihomoI18n.t("hours0off"); faint: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
     }
 
@@ -359,11 +382,13 @@ Item {
       }
     }
 
+    Rectangle { width: parent.width; height: 1; color: Tone.outline }
+
     // One file for another machine or a reinstall.
     Column {
       width: parent.width
       spacing: Style.space(8)
-      Txt { text: MihomoI18n.t("backupTitle") }
+      Txt { text: MihomoI18n.t("backupTitle"); bold: true }
       Txt { width: parent.width; text: MihomoI18n.t("backupHint"); dim: true; font.pixelSize: Style.font.bodySmall; wrapMode: Text.Wrap }
       Row {
         width: parent.width
@@ -375,6 +400,7 @@ Item {
         }
         Mihomo.Switch {
           id: backupProfilesSwitch
+          Accessible.name: MihomoI18n.t("backupIncludeProfiles")
           objectName: "backupProfilesSwitch"
           anchors.verticalCenter: parent.verticalCenter
           checked: root.includeProfiles

@@ -63,8 +63,12 @@ function diff(a,b,path) {
   })
   return out
 }
+// Mask before formatting. Nested objects and arrays may contain credentials.
+var sensitive = /password|private.?key|secret|token|auth|psk|uuid|pre.?shared.?key|cookie|headers|credential|passphrase|(^|\.)key$/i
+function mask(key, value) { return sensitive.test(key) ? "••••••••" : value }
+function redacted(definition) { return JSON.parse(JSON.stringify(definition || {}, mask)) }
 function display(value,key) {
-  if(value === undefined || value === null) return "—"
-  if(/password|private.key|secret|token|auth.key|psk/i.test(key)) return "••••••••"
-  return typeof value === "object" ? JSON.stringify(value) : String(value)
+  if (value === undefined || value === null) return "—"
+  var safe = mask(key, value)
+  return typeof safe === "object" ? JSON.stringify(safe, mask) : String(safe)
 }

@@ -13,6 +13,7 @@ Rectangle {
   property var traffic: null
   // Delay history per node, from latency.query.
   property var latency: ({})
+  property bool hasCursor: false
   property bool testing: false
   property bool draggable: false
   readonly property bool popupOpen: quickSwitch.visible
@@ -35,7 +36,7 @@ Rectangle {
   radius: Style.cornerRadius
   color: Util.alpha(Commons.Color.popups.text, 0.04)
   border.width: 1
-  border.color: Util.alpha(Commons.Color.popups.text, 0.15)
+  border.color: hasCursor ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.15)
   Column {
     id: body
     x: Style.space(10)
@@ -164,7 +165,7 @@ Rectangle {
               id: latency
               text: member.modelData.delay === 0 ? MihomoI18n.t("proxyNoResponse") : Models.delayText(member.modelData.delay, MihomoI18n.t("ms"))
               font.pixelSize: Style.font.bodySmall
-              color: member.modelData.delay == null ? Util.alpha(Commons.Color.popups.text, 0.42)
+              color: member.modelData.delay == null ? Tone.faint
                 : member.modelData.delay === 0 ? (root.svc ? root.svc.red : Commons.Color.urgent)
                 : member.modelData.delay < 150 ? (root.svc ? root.svc.green : Commons.Color.accent) : (root.svc ? root.svc.yellow : Commons.Color.accent)
             }

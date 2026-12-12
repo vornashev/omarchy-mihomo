@@ -30,7 +30,7 @@ ComboBox {
   }
   readonly property var currentDetails: optionDetails[currentText] || ({})
   function delayColor(delay) {
-    return delay === 0 ? Commons.Color.urgent : delay == null ? Util.alpha(Commons.Color.popups.text, 0.42)
+    return delay === 0 ? Commons.Color.urgent : delay == null ? Tone.faint
       : delay < 150 ? "#a6e3a1" : "#f9e2af";
   }
   function moveOption(step) {
@@ -158,7 +158,7 @@ ComboBox {
           text: control.query
           onTextEdited: control.query = text
           placeholderText: control.searchPlaceholder
-          placeholderTextColor: Util.alpha(Commons.Color.popups.text, 0.42)
+          placeholderTextColor: Tone.faint
           color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body

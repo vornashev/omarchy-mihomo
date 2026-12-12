@@ -29,6 +29,10 @@ pub struct Notify {
     pub traffic: bool,
     /// A newer core is out.
     pub updates: bool,
+    /// Also toast low-priority autofix outcomes (pinned, reverted, unreachable).
+    pub verbose_autofix: bool,
+    /// Suppress desktop toasts until this epoch ms (`Some(0)` = until turned off).
+    pub muted_until: Option<i64>,
 }
 
 impl Default for Notify {
@@ -41,8 +45,20 @@ impl Default for Notify {
             autofix: true,
             saved: true,
             strict: true,
-            traffic: true,
+            traffic: false,
             updates: true,
+            verbose_autofix: false,
+            muted_until: None,
+        }
+    }
+}
+
+impl Notify {
+    pub fn is_muted(&self, now_ms: i64) -> bool {
+        match self.muted_until {
+            None => false,
+            Some(0) => true,
+            Some(until) => now_ms < until,
         }
     }
 }

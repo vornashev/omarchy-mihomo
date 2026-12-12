@@ -253,7 +253,7 @@ pub(super) async fn revert_if_recovered(state: &State, fix: &Fix) -> bool {
     }
     let probe = crate::route_check::probe_for(&fix.host, fix.port);
     let was = crate::route_check::check(state, &probe, std::slice::from_ref(&fix.was)).await;
-    if !was.first().is_some_and(|o| o.ok) {
+    if !was.first().is_some_and(|o| o.ok) || !state.autofix.lock().unwrap().rules_active {
         return false;
     }
     if let Some(id) = fix.rule_id
@@ -284,7 +284,7 @@ pub(super) async fn revert_if_recovered(state: &State, fix: &Fix) -> bool {
     });
     if let Some(fix) = fix {
         publish(state, &fix);
-        notice(state, &fix);
+        notice_quiet(state, &fix);
     }
     true
 }
@@ -302,6 +302,7 @@ pub async fn watch(state: Arc<State>) {
         let trials: Vec<Fix> = {
             let mut a = state.autofix.lock().unwrap();
             a.sweep(t);
+            if !a.rules_active { continue; }
             a.fixes
                 .values()
                 .filter(|f| f.state == FixState::Trial)
@@ -329,14 +330,17 @@ pub async fn watch(state: Arc<State>) {
                 });
                 continue;
             }
-            if fix.ends_at.is_some_and(|e| e <= t) {
+            if fix.paused_at.is_none() && fix.ends_at.is_some_and(|e| e <= t) {
                 if revert_if_recovered(&state, &fix).await {
                     continue;
+                }
+                if !state.autofix.lock().unwrap().rules_active {
+                    break;
                 }
                 match pin(&state, &fix.host).await {
                     Ok(fix) => {
                         tracing::info!(host = fix.host, "autofix: trial passed, rule pinned");
-                        notice(&state, &fix);
+                        notice_quiet(&state, &fix);
                     }
                     Err(e) => tracing::warn!(host = fix.host, "autofix: pinning: {}", e.message),
                 }

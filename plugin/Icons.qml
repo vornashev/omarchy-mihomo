@@ -65,4 +65,6 @@ QtObject {
   readonly property string ruleAdd: g(0xf0412)
   readonly property string lock: g(0xf033e)
   readonly property string lockOpen: g(0xf0fc6)
+  readonly property string bell: g(0xf009a)
+  readonly property string bellOff: g(0xf009b)
 }

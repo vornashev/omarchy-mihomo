@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls as QQ
 import qs.Commons
 import qs.Commons as Commons
 import "ProxyComparison.js" as Comparison
@@ -29,6 +30,17 @@ Column {
     && results.some((row, index) => row.name !== form.members[index])
   spacing: Style.space(8)
 
+  function winner() {
+    if (results.length < 2) return ""
+    var a = results[0].rank, b = results[1].rank
+    var telegram = preset === "telegram"
+    var reason
+    if (a[0] !== b[0]) reason = telegram ? MihomoI18n.t("compareFailedDc").arg("DC2") : MihomoI18n.t("compareFailedTotal")
+    else if (telegram && a[1] !== b[1]) reason = MihomoI18n.t("compareFailedDc").arg("DC4")
+    else if (a[a.length - 2] !== b[b.length - 2]) reason = MihomoI18n.t(telegram ? "compareFasterDc" : "compareFaster")
+    else reason = MihomoI18n.t("compareEqual")
+    return MihomoI18n.t("compareBest").arg(results[0].name).arg(reason)
+  }
   function clear() {
     job = null
     results = []
@@ -155,26 +167,68 @@ Column {
       text: MihomoI18n.t("compareResultLegend")
       dim: true
     }
-    Repeater {
-      model: root.results
+    Txt {
+      width: parent.width
+      visible: root.results.length > 1
+      text: root.winner()
+      wrapMode: Text.Wrap
+      bold: true
+    }
+    Flickable {
+      id: table
+      visible: root.results.length > 0
+      width: parent.width
+      readonly property real nameWidth: Style.space(154)
+      readonly property real cellWidth: root.preset === "telegram" ? Math.max(Style.space(100), (width - nameWidth) / 5) : Style.space(184)
+      height: tableRows.implicitHeight + Style.space(10)
+      contentWidth: nameWidth + cellWidth * root.targets.length
+      contentHeight: height
+      flickableDirection: Flickable.HorizontalFlick
+      boundsBehavior: Flickable.StopAtBounds
+      clip: true
+      QQ.ScrollBar.horizontal: QQ.ScrollBar {}
       Column {
-        id: resultRow
-        required property var modelData
-        width: parent.width
-        Txt { width: parent.width; bold: true; text: resultRow.modelData.name; textFormat: Text.PlainText }
-        Flow {
-          width: parent.width
-          spacing: Style.space(12)
+        id: tableRows
+        width: table.contentWidth
+        spacing: Style.space(6)
+        Row {
+          Txt { width: table.nameWidth; text: MihomoI18n.t("compareNode"); dim: true }
           Repeater {
-            model: resultRow.modelData.cells
+            model: root.targets
             Txt {
-              required property int index
               required property var modelData
-              width: Math.min(implicitWidth, resultRow.width)
-              text: (root.targets[index]?.label || "") + "   " +
-                (modelData.ms === null ? "—" : modelData.ms + " " + MihomoI18n.t("ms")) + " / " + modelData.percent + "%"
-              textFormat: Text.PlainText
-              wrapMode: Text.WrapAnywhere
+              width: table.cellWidth
+              leftPadding: Style.space(6)
+              horizontalAlignment: Text.AlignRight
+              text: modelData.label
+              bold: true
+              HoverHandler { id: headHover }
+              Hint { visible: headHover.hovered; text: modelData.url }
+            }
+          }
+        }
+        Repeater {
+          model: root.results
+          Row {
+            id: resultRow
+            required property var modelData
+            required property int index
+            Txt {
+              width: table.nameWidth
+              bold: resultRow.index === 0
+              text: resultRow.modelData.name
+              HoverHandler { id: nameHover }
+              Hint { visible: nameHover.hovered; text: resultRow.modelData.name }
+            }
+            Repeater {
+              model: resultRow.modelData.cells
+              Txt {
+                required property var modelData
+                width: table.cellWidth
+                horizontalAlignment: Text.AlignRight
+                text: (modelData.ms === null ? "—" : modelData.ms + " " + MihomoI18n.t("ms")) + " / " + modelData.percent + "%"
+                font.pixelSize: Style.font.bodySmall
+              }
             }
           }
         }

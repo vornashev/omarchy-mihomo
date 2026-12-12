@@ -17,7 +17,7 @@ Rectangle {
   property var tints: [svc.red, svc.green, svc.yellow, svc.peach, Commons.Color.accent]
   readonly property string kind: SiteModels.state(result, testing)
   readonly property color stateColor: kind === "good" ? svc.green : kind === "slow" ? svc.yellow : kind === "fail" ? svc.red
-    : kind === "testing" ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.42)
+    : kind === "testing" ? Commons.Color.accent : Tone.faint
   readonly property bool hovered: ma.containsMouse || menuBtn.hot
   signal checkRequested()
   signal menuRequested(Item anchor)
@@ -124,7 +124,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         text: root.latencyText
         bold: root.kind !== "idle"
-        color: root.kind === "testing" ? Util.alpha(Commons.Color.popups.text, 0.68) : root.stateColor
+        color: root.kind === "testing" ? Tone.dim : root.stateColor
         HoverHandler { id: errHover }
         Hint { visible: errHover.hovered && root.kind === "fail" && !!root.result.error; text: root.result && root.result.error ? root.result.error : "" }
       }

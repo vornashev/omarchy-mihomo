@@ -492,8 +492,8 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
                 targets: Vec<String>,
             }
             let p: P = parse(params)?;
-            if p.targets.is_empty() || p.targets.len() > 32 {
-                return Err(RpcError::new(ErrorCode::BadRequest, "give 1 to 32 targets"));
+            if p.targets.is_empty() || p.targets.len() > 64 {
+                return Err(RpcError::new(ErrorCode::BadRequest, "give 1 to 64 targets"));
             }
             let probe = crate::route_check::probe_for(p.host.trim(), p.port);
             let results = crate::route_check::check(state, &probe, &p.targets).await;
@@ -660,7 +660,22 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
 
         "core.updates" | "core.check_updates" | "core.update_geo" | "core.rollback" => crate::updates::rpc(state, method).await,
 
-        "core.rules" => to_value(state.core.rules().await.map_err(core_err)?),
+        "core.rules" => {
+            let q: CoreRulesQuery = parse(params)?;
+            let loaded = state.core.rules().await.map_err(core_err)?;
+            let user_keys: std::collections::HashSet<(String, String, String)> = match (state.config.rules().await, state.config.rule_redirects().await) {
+                (Ok((rules, _)), Ok(redirects)) => rules
+                    .into_iter()
+                    .filter(|s| s.rule.enabled)
+                    .map(|s| {
+                        let target = redirects.target(&s.rule.target);
+                        (s.rule.core_type().to_owned(), s.rule.value.to_lowercase(), target)
+                    })
+                    .collect(),
+                _ => Default::default(),
+            };
+            Ok(query_core_rules(&loaded.rules, &user_keys, &q))
+        }
 
         m if m.starts_with("autofix.") || m.starts_with("automation.") => crate::autofix::rpc(state, m, params).await,
         "notices.get" => {
@@ -670,9 +685,149 @@ pub async fn dispatch(state: &Arc<State>, method: &str, params: Value) -> Reply 
             }
             to_value(state.notice(&parse::<P>(params)?.key))
         }
+        "notices.list" => Ok(json!({
+            "items": state.notices_list(),
+            "unread": state.notices_unread(),
+            "seen_at": state.notices_seen_at(),
+        })),
+        "notices.mark_seen" => {
+            let seen_at = state.mark_notices_seen(crate::problems::now_ms());
+            Ok(json!({ "ok": true, "unread": 0, "seen_at": seen_at }))
+        }
+        "notices.clear" => {
+            state.clear_notices();
+            Ok(json!({ "ok": true }))
+        }
+        "notices.mute" => {
+            #[derive(Default, Deserialize)]
+            #[serde(default)]
+            struct P {
+                off: bool,
+                minutes: Option<i64>,
+                until: Option<i64>,
+            }
+            let p: P = parse(params)?;
+            let muted_until = if p.off {
+                None
+            } else if let Some(u) = p.until {
+                (u >= 0).then_some(u)
+            } else if let Some(m) = p.minutes {
+                if m <= 0 {
+                    Some(0)
+                } else {
+                    Some(crate::problems::now_ms() + m.clamp(1, 24 * 60 * 7) * 60_000)
+                }
+            } else {
+                None
+            };
+            let mut a = state.autofix.lock().unwrap();
+            let mut s = a.settings.clone();
+            s.notify.muted_until = muted_until;
+            let saved = a.set_settings(s)?;
+            to_value(saved)
+        }
 
         _ => Err(RpcError::new(ErrorCode::UnknownMethod, format!("unknown method {method}"))),
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct CoreRulesQuery {
+    search: Option<String>,
+    target: Option<String>,
+    only_hits: bool,
+    offset: usize,
+    limit: Option<usize>,
+}
+
+fn query_core_rules(
+    rules: &[mihomo_api::model::Rule],
+    user_keys: &std::collections::HashSet<(String, String, String)>,
+    q: &CoreRulesQuery,
+) -> Value {
+    let mut target_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for r in rules {
+        if !r.proxy.is_empty() {
+            *target_counts.entry(r.proxy.as_str()).or_insert(0) += 1;
+        }
+    }
+    let mut targets: Vec<(&str, usize)> = target_counts.into_iter().collect();
+    targets.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let targets: Vec<String> = targets.into_iter().map(|(t, _)| t.to_owned()).collect();
+
+    let search = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
+    let target = q.target.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+    let matched: Vec<(usize, &mihomo_api::model::Rule)> = rules
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            if q.only_hits && r.hits() == 0 {
+                return false;
+            }
+            if let Some(t) = target
+                && r.proxy != t
+            {
+                return false;
+            }
+            if let Some(ref needle) = search {
+                let hay_hit = r.payload.to_lowercase().contains(needle)
+                    || r.kind.to_lowercase().contains(needle)
+                    || r.proxy.to_lowercase().contains(needle);
+                if !hay_hit {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let total = rules.len();
+    let filtered = matched.len();
+    let offset = q.offset.min(filtered);
+    let take = q.limit.map(|l| l.clamp(1, 1000)).unwrap_or(filtered.saturating_sub(offset));
+
+    let items: Vec<Value> = matched
+        .into_iter()
+        .skip(offset)
+        .take(take)
+        .map(|(idx, r)| {
+            let match_kind = if r.kind.eq_ignore_ascii_case("Match") || r.payload.is_empty() {
+                None
+            } else {
+                MatchKind::from_core_type(&r.kind)
+            };
+            let override_value = match_kind.map(|k| match k {
+                MatchKind::IpCidr | MatchKind::SrcIpCidr | MatchKind::IpSuffix | MatchKind::Geoip | MatchKind::IpAsn => {
+                    r.payload.split(',').next().unwrap_or(&r.payload).trim().to_owned()
+                }
+                _ => r.payload.trim().to_owned(),
+            });
+            let key_val = override_value.as_deref().unwrap_or(&r.payload).to_lowercase();
+            let user = user_keys.contains(&(r.kind.clone(), key_val, r.proxy.clone()));
+            json!({
+                "index": idx,
+                "type": r.kind,
+                "payload": r.payload,
+                "proxy": r.proxy,
+                "extra": r.extra,
+                "hits": r.hits(),
+                "disabled": r.extra.disabled,
+                "user": user,
+                "match_kind": match_kind.map(MatchKind::as_str),
+                "override_value": override_value,
+            })
+        })
+        .collect();
+
+    json!({
+        "rules": items,
+        "total": total,
+        "filtered": filtered,
+        "offset": offset,
+        "targets": targets,
+    })
 }
 
 #[derive(Deserialize)]
@@ -841,5 +996,49 @@ mod tests {
     #[test]
     fn targets_exclude_global() {
         assert_eq!(targets(&sample()), ["DIRECT", "PROXY", "AI", "Hidden"]);
+    }
+
+    #[test]
+    fn query_core_rules_filters_paginates_and_marks_user_rules() {
+        use mihomo_api::model::{Rule, RuleExtra};
+        let mk = |kind: &str, payload: &str, proxy: &str, hits: u64, disabled: bool| Rule {
+            index: 0,
+            kind: kind.into(),
+            payload: payload.into(),
+            proxy: proxy.into(),
+            extra: RuleExtra { disabled, hit_count: hits, miss_count: 0 },
+        };
+        let rules = vec![
+            mk("DomainSuffix", "claude.ai", "AI", 12, false),
+            mk("IPCIDR", "149.154.160.0/20,no-resolve", "PROXY", 0, false),
+            mk("RuleSet", "youtube", "PROXY", 5, true),
+            mk("Match", "", "DIRECT", 100, false),
+        ];
+        let mut user_keys = std::collections::HashSet::new();
+        user_keys.insert(("DomainSuffix".into(), "claude.ai".into(), "AI".into()));
+
+        // All rules paginated (limit 2, offset 0).
+        let page1 = query_core_rules(&rules, &user_keys, &CoreRulesQuery { limit: Some(2), ..Default::default() });
+        assert_eq!(page1["total"], 4);
+        assert_eq!(page1["filtered"], 4);
+        assert_eq!(page1["targets"], json!(["PROXY", "AI", "DIRECT"]));
+        let r1 = page1["rules"].as_array().unwrap();
+        assert_eq!(r1.len(), 2);
+        assert_eq!(r1[0]["user"], true);
+        assert_eq!(r1[0]["match_kind"], "domain-suffix");
+        assert_eq!(r1[1]["user"], false);
+        assert_eq!(r1[1]["match_kind"], "ip-cidr");
+        assert_eq!(r1[1]["override_value"], "149.154.160.0/20");
+
+        // Filter by target + only_hits.
+        let hit = query_core_rules(&rules, &user_keys, &CoreRulesQuery { target: Some("PROXY".into()), only_hits: true, ..Default::default() });
+        assert_eq!(hit["filtered"], 1);
+        assert_eq!(hit["rules"][0]["index"], 2);
+        assert_eq!(hit["rules"][0]["disabled"], true);
+
+        // Match rule is not overridable (match_kind is null).
+        let m = query_core_rules(&rules, &user_keys, &CoreRulesQuery { search: Some("match".into()), ..Default::default() });
+        assert_eq!(m["filtered"], 1);
+        assert!(m["rules"][0]["match_kind"].is_null());
     }
 }

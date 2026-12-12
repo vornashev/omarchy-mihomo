@@ -5,6 +5,7 @@ import qs.Commons as Commons
 Item {
   id: root
   property var model: []
+  property var invalid: []
   property string current: ""
   signal picked(string key)
   implicitHeight: Style.space(22)
@@ -22,22 +23,23 @@ Item {
         required property var modelData
         activeFocusOnTab: true
         Accessible.role: Accessible.PageTab
-        Accessible.name: modelData.label
+        Accessible.name: label.text
+        Accessible.selected: modelData.key === root.current
         Keys.onReturnPressed: root.picked(modelData.key)
         Keys.onSpacePressed: root.picked(modelData.key)
         width: label.implicitWidth
         height: root.height
         Txt {
           id: label
-          text: modelData.label
-          color: modelData.key === root.current ? Commons.Color.accent : Commons.Color.popups.text
+          text: modelData.label + (root.invalid.indexOf(modelData.key) >= 0 ? " !" : "")
+          color: root.invalid.indexOf(modelData.key) >= 0 ? Commons.Color.urgent : modelData.key === root.current ? Commons.Color.accent : Commons.Color.popups.text
           font.pixelSize: Style.font.body
         }
         Rectangle {
           anchors.bottom: parent.bottom
           width: parent.width
           height: 2
-          visible: modelData.key === root.current
+          visible: parent.activeFocus || modelData.key === root.current
           color: Commons.Color.accent
         }
         MouseArea {

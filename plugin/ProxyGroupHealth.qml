@@ -75,6 +75,8 @@ Column {
       }
       Field {
         width: Style.space(80)
+        input.objectName: "proxy-input-" + numberRow.modelData.key
+        invalid: !input.acceptableInput
         text: String(section.form.draft[numberRow.modelData.key] === undefined ? numberRow.modelData.value : section.form.draft[numberRow.modelData.key])
         input.validator: IntValidator {
           bottom: 1
@@ -113,6 +115,7 @@ Column {
     }
     Mihomo.Switch {
       id: lazySwitch
+      Accessible.name: MihomoI18n.t("proxyLazy")
       checked: section.form.draft.lazy !== false
       onToggled: section.form.editor.setField("lazy", !checked)
     }

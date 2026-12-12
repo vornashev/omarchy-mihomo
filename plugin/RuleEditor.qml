@@ -25,6 +25,7 @@ Item {
 
   // Connection scopes (`rules.scopes`) and the chosen one.
   property var scopes: []
+  property bool targetFocus: false
   property int scopeIndex: -1
   // Full form: the user picks the type.
   property bool full: !origin || !!editing.full || !!rule
@@ -171,7 +172,7 @@ Item {
     var c = preview.coverage || {}
     var bits = []
     if (preview.existing && preview.existing.id !== selfId) bits.push(MihomoI18n.t("ruleExists").arg(preview.existing.target))
-    if (c.connections > 0) bits.push(MihomoI18n.t("coverConns").arg(c.connections))
+    if (!reconnect && c.connections > 0) bits.push(MihomoI18n.t("coverConns").arg(c.connections))
     if (c.seen > 0) bits.push(MihomoI18n.t("coverSeen").arg(c.seen))
     if (c.unknown) bits.push(MihomoI18n.t("coverUnknown"))
     if (!c.connections && !c.seen && !c.unknown) bits.push(MihomoI18n.t("coverNone"))
@@ -213,12 +214,14 @@ Item {
 
   // Keyboard: ←→ route, ↑↓ scope, Enter save.
   function move(dx, dy) {
-    if (dx !== 0 && targets.length) {
+    if (dx !== 0 && chipModel.visible.length) {
+      targetFocus = true
       var all = chipModel.visible
       var i = 0
       for (var k = 0; k < all.length; k++) if (all[k].name === target) i = k
       target = all[Math.max(0, Math.min(all.length - 1, i + dx))].name
     } else if (dy !== 0 && !full && scopes.length) {
+      targetFocus = false
       scopeIndex = Math.max(0, Math.min(scopes.length - 1, scopeIndex + dy))
     }
   }
@@ -351,8 +354,8 @@ Item {
             height: Style.space(58)
             radius: Style.cornerRadius
             color: on ? Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent) : Util.alpha(Commons.Color.popups.text, 0.04)
-            border.width: 1
-            border.color: on ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.15)
+            border.width: on && !root.targetFocus ? 2 : 1
+            border.color: on ? Tone.focusRing : Util.alpha(Commons.Color.popups.text, 0.15)
             Rectangle {
               id: radio
               anchors.left: parent.left; anchors.leftMargin: Style.space(12)
@@ -379,7 +382,7 @@ Item {
                 }
               }
             }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.scopeIndex = index }
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { root.targetFocus = false; root.scopeIndex = index } }
           }
         }
       }
@@ -415,7 +418,7 @@ Item {
               Row {
                 anchors.centerIn: parent
                 spacing: Style.space(6)
-                Txt { text: Icons[modelData.icon]; color: parent.parent.on ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.42) }
+                Txt { text: Icons[modelData.icon]; color: parent.parent.on ? Commons.Color.accent : Tone.faint }
                 Txt { text: MihomoI18n.t("ruleTab_" + modelData.key); bold: parent.parent.on; dim: !parent.parent.on; font.pixelSize: Style.font.body }
               }
               MouseArea { id: tm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.pickTab(modelData.key) }
@@ -540,8 +543,8 @@ Item {
             height: Style.space(28)
             radius: Style.cornerRadius
             color: on ? Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent) : Util.alpha(Commons.Color.popups.text, 0.04)
-            border.width: 1
-            border.color: on ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.15)
+            border.width: on && root.targetFocus ? 2 : 1
+            border.color: on ? Tone.focusRing : Util.alpha(Commons.Color.popups.text, 0.15)
             Row {
               id: chipRow
               anchors.centerIn: parent
@@ -555,7 +558,7 @@ Item {
                 font.pixelSize: Style.font.bodySmall
               }
             }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.target = modelData.name }
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { root.targetFocus = true; root.target = modelData.name } }
           }
         }
         Btn {
@@ -625,36 +628,16 @@ Item {
     anchors.bottom: parent.bottom
     spacing: Style.space(10)
 
-    Rectangle {
-      id: previewBox
+    RoutePreview {
       objectName: "rulePreview"
       visible: root.preview !== null || root.error !== ""
       width: parent.width
-      height: previewCol.implicitHeight + Style.space(18)
-      radius: Style.cornerRadius
-      color: Qt.darker(Commons.Color.popups.background, 1.15)
-      border.width: 1
-      border.color: root.previewTone === "error" ? Util.alpha(root.svc.red, 0.5) : Util.alpha(Commons.Color.popups.text, 0.15)
-      Column {
-        id: previewCol
-        anchors.left: parent.left; anchors.leftMargin: Style.space(12)
-        anchors.right: parent.right; anchors.rightMargin: Style.space(12)
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: Style.space(4)
-        Txt {
-          visible: root.preview !== null && root.error === ""
-          width: parent.width
-          text: root.preview ? root.preview.line : ""
-          color: root.svc.green; bold: true; wrapMode: Text.WrapAnywhere; maximumLineCount: 2
-        }
-        Txt {
-          width: parent.width
-          text: root.previewText()
-          color: root.previewTone === "error" ? root.svc.red : (root.previewTone === "warn" ? root.svc.yellow : Util.alpha(Commons.Color.popups.text, 0.68))
-          wrapMode: Text.Wrap; maximumLineCount: 3
-          font.pixelSize: Style.font.bodySmall
-        }
-      }
+      svc: root.svc
+      line: root.preview && !root.error ? root.preview.line : ""
+      details: root.previewText()
+      tone: root.previewTone
+      reconnects: !root.preview || root.error || !root.preview.coverage || root.preview.coverage.unknown ? -1
+        : root.reconnect ? root.preview.coverage.connections || 0 : 0
     }
 
     Row {
@@ -667,7 +650,7 @@ Item {
       Txt {
         width: parent.width - saveBtn.width - checkBtn.width - cancelBtn.width - parent.spacing * 3
         anchors.verticalCenter: parent.verticalCenter
-        text: MihomoI18n.t("ruleKeysHint")
+        text: root.full ? MihomoI18n.t("ruleKeysHint") : MihomoI18n.t("routeArrows")
         faint: true; font.pixelSize: Style.font.bodySmall; horizontalAlignment: Text.AlignLeft
       }
     }

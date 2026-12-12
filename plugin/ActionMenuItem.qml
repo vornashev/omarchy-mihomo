@@ -12,7 +12,7 @@ MenuItem {
   property bool radio: false
   property bool marked: false
   property string detail: ""
-  property color detailColor: Util.alpha(Commons.Color.popups.text, 0.68)
+  property color detailColor: Tone.dim
   implicitHeight: Style.space(28) + (hint ? hintLabel.implicitHeight + Style.space(4) : 0)
   implicitWidth: Style.space(220)
   leftPadding: Style.space(8)
@@ -33,7 +33,7 @@ MenuItem {
         visible: !root.radio
         text: root.marked ? Icons.check : root.glyph
         font.pixelSize: Style.space(13)
-        color: root.dangerous ? Commons.Color.urgent : root.marked ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.68)
+        color: root.dangerous ? Commons.Color.urgent : root.marked ? Commons.Color.accent : Tone.dim
       }
       Rectangle {
         visible: root.radio
@@ -63,7 +63,7 @@ MenuItem {
       text: root.detail || root.keyHint
       textFormat: Text.PlainText
       font.pixelSize: Style.font.bodySmall
-      color: root.detail ? root.detailColor : Util.alpha(Commons.Color.popups.text, 0.42)
+      color: root.detail ? root.detailColor : Tone.faint
     }
     Txt {
       id: hintLabel

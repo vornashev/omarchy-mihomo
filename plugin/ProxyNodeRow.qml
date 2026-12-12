@@ -15,6 +15,8 @@ Rectangle {
   signal menuRequested
   height: Style.space(54)
   radius: Style.cornerRadius
+  border.width: row.index === row.page.cursor ? 1 : 0
+  border.color: Commons.Color.accent
   color: row.page.selected[row.item.name] ? Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent) : Util.alpha(Commons.Color.popups.text, row.index % 2 ? 0.02 : 0.04)
   MouseArea {
     anchors.fill: parent
@@ -72,7 +74,7 @@ Rectangle {
         id: nodeDelay
         anchors.verticalCenter: parent.verticalCenter
         text: row.page.testing[row.item.name] ? "…" : row.item.delay === 0 ? MihomoI18n.t("timeout") : Models.delayText(row.item.delay, MihomoI18n.t("ms"))
-        color: row.item.delay === 0 ? row.page.svc.red : row.item.delay > 0 ? row.page.svc.green : Commons.Color.muted
+        color: row.item.delay === 0 ? row.page.svc.red : row.item.delay > 0 ? row.page.svc.green : Tone.faint
         font.pixelSize: Style.font.bodySmall
       }
       Sparkline {

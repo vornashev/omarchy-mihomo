@@ -17,6 +17,7 @@ Rectangle {
     property color yellow: "#f9e2af"
     property color peach: "#fab387"
     property var calls: []
+    property bool rejectSettings: false
     function formatBytes(n) { return n + " B" }
     function clock(ms) { return "12:00" }
     function runFix(f) {}
@@ -25,6 +26,7 @@ Rectangle {
       if (!cb) return
       if (m === "settings.get") cb({ "mixed-port": 7897, "update-interval-hours": 12, "allow-lan": false, ipv6: false, "find-process-mode": "always",
         tun: { enable: true, stack: "gvisor" }, "geo-auto-update": true, "geo-update-interval": 24, dns: {}, "rule-sets": [] }, null)
+      else if (m === "settings.set" && rejectSettings) cb(null, { message: "Failed" })
       else if (m === "backup.export") cb({ path: "/home/u/omarchy-mihomo-2026-10-27.json", rules: 12, profiles: 2 }, null)
       else if (m === "backup.import") cb({ rules: 12, profiles_added: ["Home"], profiles_kept: [], kept_tun: false, before: "/x" }, null)
       else if (m === "traffic.status") cb({ enabled: true, rows: 10, bytes: 4096 }, null)
@@ -62,6 +64,42 @@ Rectangle {
       service.calls = []
       panel.notification = ""
       waitForRendering(page)
+    }
+    function test_port_validation_escape_and_refusal() {
+      var field = findChild(page, "portField")
+      compare(field.text, "7897")
+      field.input.forceActiveFocus()
+      var cases = ["0", "65536", "7897abc", "", "2.5", "-1"]
+      for (var i = 0; i < cases.length; i++) {
+        field.text = cases[i]
+        keyClick(Qt.Key_Return)
+        verify(!field.valid && field.input.activeFocus)
+      }
+      verify(!service.calls.some(c => c.method === "settings.set"))
+      keyClick(Qt.Key_Escape)
+      compare(field.text, "7897")
+      verify(!field.input.activeFocus)
+      service.rejectSettings = true
+      field.input.forceActiveFocus()
+      field.text = "8888"
+      keyClick(Qt.Key_Return)
+      service.rejectSettings = false
+      compare(panel.notification, "Failed")
+      verify(field.input.parent.dirty)
+      field.input.forceActiveFocus()
+      keyClick(Qt.Key_Escape)
+      compare(field.text, "7897")
+    }
+    function test_keyboard_dns() {
+      page.move(-1, 0)
+      compare(panel.settingsTab, "dns")
+      var field = findChild(page, "dnsServers")
+      field.input.forceActiveFocus()
+      field.text = "9.9.9.9"
+      keyClick(Qt.Key_Escape)
+      compare(field.text, "")
+      verify(!field.input.activeFocus)
+      verify(!service.calls.some(c => c.method === "dns.set"))
     }
     function flickableOf(item) {
       for (var f = item.parent; f; f = f.parent) if (f.contentHeight !== undefined && f.flick) return f

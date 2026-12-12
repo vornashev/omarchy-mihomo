@@ -8,6 +8,7 @@ Item {
   id: root
   property var service
   property var panel
+  property bool showDaemonAction: true
   property bool actionBusy: false
   property double now: Date.now()
   readonly property var core: service && service.status ? service.status.core || {} : ({})
@@ -16,8 +17,8 @@ Item {
   readonly property var tunIssue: core.tun_issue || null
   readonly property var capsIssue: issue("core_no_caps")
   readonly property var otherIssue: issue("other_core")
-  readonly property color dimColor: Util.alpha(Commons.Color.popups.text, 0.68)
-  readonly property color faintColor: Util.alpha(Commons.Color.popups.text, 0.42)
+  readonly property color dimColor: Tone.dim
+  readonly property color faintColor: Tone.faint
   readonly property string stateKey: {
     if (!service || !service.connected) return "disconnected"
     if ((operation && operation.kind === "downloading") || issue("core_installing")) return "downloading"
@@ -55,7 +56,7 @@ Item {
     switch (stateKey) {
     case "disconnected":
       return [row(Icons.unplug, MihomoI18n.t("navDaemonDown"), red), row(Icons.statusUnknown, MihomoI18n.t("navStateUnknown"), faintColor),
-        row(Icons.terminal, service && service.runtimeLabel || MihomoI18n.t("startDaemon"), Commons.Color.accent, service && service.runtimeBusy ? "" : "daemon")]
+        row(Icons.terminal, service && service.runtimeLabel || MihomoI18n.t("startDaemon"), Commons.Color.accent, service && service.runtimeBusy ? "" : "daemon")].slice(0, showDaemonAction ? 3 : 2)
     case "downloading":
       var detail = operation ? operation.detail : ""
       if (operation && operation.downloaded > 0) {

@@ -37,6 +37,9 @@ const GRACE_MS: i64 = 10 * 60_000;
 const KEEP_MS: i64 = 24 * 3_600_000;
 /// Hosts tracked at once; the oldest are dropped beyond this.
 const MAX_TRACKED: usize = 2000;
+/// Multiple autofix notices within this window collapse into one batch notice.
+const NOTICE_BURST_MS: i64 = 90_000;
+const MAX_BURST_ITEMS: usize = 12;
 pub const SOURCE: &str = "autofix";
 
 mod check;
@@ -99,6 +102,8 @@ pub struct Fix {
     pub protect: Option<Protect>,
     pub applied_at: Option<i64>,
     pub ends_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paused_at: Option<i64>,
     pub trial_ok: u32,
     pub trial_failed: u32,
     #[serde(default)]
@@ -143,12 +148,64 @@ pub enum Next {
     RollBack(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct BurstItem {
+    host: String,
+    state: FixState,
+    target: Option<String>,
+    was: String,
+    error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct NoticeBurst {
+    last_at: Option<i64>,
+    items: Vec<BurstItem>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AutofixNotice {
+    Single,
+    Batch { count: usize, items: Vec<BurstItem> },
+}
+
+impl NoticeBurst {
+    fn record(&mut self, fix: &Fix, now: i64) -> AutofixNotice {
+        let item = BurstItem {
+            host: fix.host.clone(),
+            state: fix.state,
+            target: fix.target.clone(),
+            was: fix.was.clone(),
+            error: fix.error.clone(),
+        };
+        if self.last_at.is_none_or(|t| now - t > NOTICE_BURST_MS) {
+            self.last_at = Some(now);
+            self.items = vec![item];
+            return AutofixNotice::Single;
+        }
+        self.last_at = Some(now);
+        if let Some(existing) = self.items.iter_mut().find(|i| i.host == item.host) {
+            *existing = item;
+            if self.items.len() == 1 {
+                return AutofixNotice::Single;
+            }
+        } else {
+            self.items.push(item);
+        }
+        let count = self.items.len();
+        let shown: Vec<BurstItem> = self.items.iter().rev().take(MAX_BURST_ITEMS).cloned().collect();
+        AutofixNotice::Batch { count, items: shown }
+    }
+}
+
 pub struct Engine {
     path: PathBuf,
     settings_path: PathBuf,
     pub settings: Automation,
     fixes: BTreeMap<String, Fix>,
     tracks: HashMap<String, Track>,
+    notice_burst: NoticeBurst,
+    rules_active: bool,
 }
 
 impl Engine {
@@ -161,12 +218,12 @@ impl Engine {
         let mut fixes = fixes;
         // A check cut short by a restart starts over on the next failures.
         fixes.retain(|_, f| f.state != FixState::Checking);
-        Self { path, settings_path, settings, fixes, tracks: HashMap::new() }
+        Self { path, settings_path, settings, fixes, rules_active: false, tracks: HashMap::new(), notice_burst: NoticeBurst::default() }
     }
 
     #[cfg(test)]
     fn in_memory() -> Self {
-        Self { path: PathBuf::new(), settings_path: PathBuf::new(), settings: Automation::default(), fixes: BTreeMap::new(), tracks: HashMap::new() }
+        Self { rules_active: true, path: PathBuf::new(), settings_path: PathBuf::new(), settings: Automation::default(), fixes: BTreeMap::new(), tracks: HashMap::new(), notice_burst: NoticeBurst::default() }
     }
 
     fn save(&self) {
@@ -202,6 +259,11 @@ impl Engine {
     fn update(&mut self, host: &str, now: i64, f: impl FnOnce(&mut Fix)) -> Option<Fix> {
         let fix = self.fixes.get_mut(host)?;
         f(fix);
+        if fix.state != FixState::Trial {
+            fix.paused_at = None;
+        } else if !self.rules_active {
+            fix.paused_at.get_or_insert(now);
+        }
         fix.updated = now;
         let out = fix.clone();
         self.save();
@@ -210,7 +272,7 @@ impl Engine {
 
     /// Feed one log line. Returns what should happen next, if anything.
     pub fn observe(&mut self, line: &Line, now: i64) -> Option<Next> {
-        if !self.settings.autofix {
+        if !self.rules_active || !self.settings.autofix {
             return None;
         }
         match line {
@@ -306,6 +368,7 @@ impl Engine {
                     protect: None,
                     applied_at: None,
                     ends_at: None,
+                    paused_at: None,
                     trial_ok: 0,
                     trial_failed: 0,
                     trial_last_fail: 0,
@@ -335,8 +398,38 @@ impl Engine {
         }
     }
 
+    /// Only rule-mode traffic can exercise a trial. Persist its pause so a
+    /// daemon restart during a long bypass does not consume the trial.
+    pub fn set_rules_active(&mut self, active: bool, now: i64) -> Vec<Fix> {
+        self.rules_active = active;
+        if !active {
+            self.tracks.clear();
+        }
+        let mut changed = Vec::new();
+        for fix in self.fixes.values_mut().filter(|f| f.state == FixState::Trial) {
+            match (active, fix.paused_at) {
+                (false, None) => fix.paused_at = Some(now),
+                (true, Some(start)) => {
+                    fix.paused_at = None;
+                    if let Some(end) = fix.ends_at.as_mut() {
+                        *end += (now - start).max(0);
+                    }
+                }
+                _ => continue,
+            }
+            changed.push(fix.clone());
+        }
+        if !changed.is_empty() {
+            self.save();
+        }
+        changed
+    }
+
     /// The machine slept `ms`: a trial measures time awake.
     pub fn postpone_trials(&mut self, ms: i64) {
+        if !self.rules_active {
+            return; // Sleep is already included in the pause.
+        }
         let mut moved = false;
         for fix in self.fixes.values_mut().filter(|f| f.state == FixState::Trial) {
             if let Some(end) = fix.ends_at.as_mut() {
@@ -413,18 +506,40 @@ fn publish(state: &State, fix: &Fix) {
     state.publish(omm_proto::topic::AUTOFIX, fix);
 }
 
-fn notice(state: &State, fix: &Fix) {
-    let urgency = if matches!(fix.state, FixState::Pinned | FixState::Reverted) {
-        "low"
+fn notice_quiet(state: &State, fix: &Fix) {
+    let verbose = state.autofix.lock().unwrap().settings.notify.verbose_autofix;
+    if verbose {
+        notice(state, fix);
     } else {
-        "normal"
-    };
-    state.notify(
-        &format!("autofix:{}", fix.host),
-        "autofix",
-        urgency,
-        json!(fix),
-    );
+        state.notify_silent(&format!("autofix:{}", fix.host), "autofix", "low", json!(fix));
+    }
+}
+
+fn notice(state: &State, fix: &Fix) {
+    let outcome = state.autofix.lock().unwrap().notice_burst.record(fix, now());
+    match outcome {
+        AutofixNotice::Single => {
+            let urgency = if matches!(fix.state, FixState::Pinned | FixState::Reverted) {
+                "low"
+            } else {
+                "normal"
+            };
+            state.notify(
+                &format!("autofix:{}", fix.host),
+                "autofix",
+                urgency,
+                json!(fix),
+            );
+        }
+        AutofixNotice::Batch { count, items } => {
+            state.notify(
+                "autofix:batch",
+                "autofix_batch",
+                "normal",
+                json!({ "count": count, "items": items }),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -522,6 +637,30 @@ mod tests {
         let fix = e.get("chatgpt.com").unwrap();
         assert_eq!((fix.ends_at, fix.trial_failed), (Some(3_700_000), 0));
         assert_eq!(e.trial_rules(), vec![7]);
+    }
+
+    #[test]
+    fn bypass_pauses_trials_across_sleep_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = Engine::load(dir.path());
+        e.set_rules_active(true, 0);
+        for t in [0, 20_000, 40_000] {
+            e.observe(&err("x.org", "DIRECT", TIMEOUT), t);
+        }
+        e.update("x.org", 50_000, |f| {
+            f.state = FixState::Trial;
+            f.target = Some("AI".into());
+            f.ends_at = Some(100_000);
+        }).unwrap();
+        e.set_rules_active(false, 60_000);
+        e.postpone_trials(30_000);
+        e.observe(&ok("x.org", "AI[FI]"), 95_000);
+        assert_eq!(e.get("x.org").unwrap().trial_ok, 0);
+        let mut e = Engine::load(dir.path());
+        assert!(e.set_rules_active(false, 110_000).is_empty());
+        let resumed = e.set_rules_active(true, 150_000);
+        assert_eq!(resumed[0].ends_at, Some(190_000));
+        assert_eq!(resumed[0].paused_at, None);
     }
 
     #[test]
@@ -695,6 +834,7 @@ mod tests {
             protect: None,
             applied_at: None,
             ends_at: None,
+            paused_at: None,
             trial_ok: 0,
             trial_failed: 0,
             trial_last_fail: 0,
@@ -715,5 +855,60 @@ mod tests {
         };
         let p = protection(&fix, &Automation::default(), &[rule]).expect("second app rule must protect");
         assert_eq!(p.reason, "rule");
+    }
+
+    #[test]
+    fn notice_burst_folds_multiple_hosts_into_batch() {
+        let mut burst = NoticeBurst::default();
+        let mk = |host: &str, state: FixState, target: Option<&str>| Fix {
+            host: host.into(),
+            port: Some(443),
+            apps: vec![],
+            kind: ErrorKind::Timeout,
+            failures: 3,
+            was: "DIRECT".into(),
+            was_rule: "Match".into(),
+            state,
+            results: vec![],
+            checked_at: None,
+            target: target.map(str::to_owned),
+            rule_id: None,
+            rule: None,
+            protect: None,
+            applied_at: None,
+            ends_at: None,
+            paused_at: None,
+            trial_ok: 0,
+            trial_failed: 0,
+            trial_last_fail: 0,
+            tried: vec![],
+            until: None,
+            error: None,
+            updated: 0,
+        };
+        assert_eq!(burst.record(&mk("a.com", FixState::Trial, Some("AI")), 1_000), AutofixNotice::Single);
+        // Same host updating stays a single card.
+        assert_eq!(burst.record(&mk("a.com", FixState::RolledBack, Some("PROXY")), 5_000), AutofixNotice::Single);
+        // Second distinct host inside window folds into a batch.
+        match burst.record(&mk("b.com", FixState::Trial, Some("PROXY")), 20_000) {
+            AutofixNotice::Batch { count, items } => {
+                assert_eq!(count, 2);
+                assert_eq!(items.len(), 2);
+                assert_eq!(items[0].host, "b.com");
+            }
+            AutofixNotice::Single => panic!("expected batch notice"),
+        }
+        // After the burst window expires, starts a fresh single notice.
+        assert_eq!(
+            burst.record(&mk("c.com", FixState::Found, Some("AI")), 20_000 + NOTICE_BURST_MS + 1),
+            AutofixNotice::Single
+        );
+    }
+
+    #[test]
+    fn default_notify_keeps_traffic_opt_in() {
+        let d = Notify::default();
+        assert!(!d.traffic, "traffic anomaly alerts are opt-in by default");
+        assert!(d.core && d.strict && d.dead_group && d.subscription && d.orphans && d.autofix);
     }
 }

@@ -44,17 +44,18 @@ function results(query, pages, hosts, conns, rules, limit, proxies, sites) {
   ;(rules || []).forEach(function(r) {
     if (has(r.value, q) || has(r.target, q) || has(r.note, q)) out.push({ kind: "rule", label: r.value, detail: r.kind + " → " + r.target, rule: r })
   })
+  var groupNames = (proxies || []).filter(Boolean).map(function(g) { return g.name })
   var groupHits = 0
   var seenNodes = {}
   var nodeHits = 0
   ;(proxies || []).forEach(function(g) {
-    if (!g || g.name === "GLOBAL") return
+    if (!g) return
     if (groupHits < 3 && has(g.name, q)) {
       groupHits++
       out.push({ kind: "group", label: g.name, detail: (g.kind || "") + (g.now ? " → " + g.now : ""), query: g.name })
     }
     ;(g.members || []).forEach(function(m) {
-      if (nodeHits >= 4 || !m || !m.name || seenNodes[m.name]) return
+      if (nodeHits >= 4 || !m || !m.name || seenNodes[m.name] || groupNames.indexOf(m.name) >= 0 || m.name === "DIRECT" || m.name === "REJECT") return
       if (has(m.name, q)) {
         seenNodes[m.name] = true
         nodeHits++

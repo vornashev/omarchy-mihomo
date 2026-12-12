@@ -13,6 +13,7 @@ Item {
   readonly property var panel: page.panel
   readonly property var hour: page.hour
 
+  property alias routing: modeSeg
   // The first selector the user picks a node in, with that node's delay.
   readonly property var group: page.groups.length ? page.groups[0] : null
   readonly property var groupNow: {
@@ -76,13 +77,12 @@ Item {
           dim: true; font.pixelSize: Style.font.body
         }
       }
-      Seg {
+      RoutingMode {
         id: modeSeg
         objectName: "overviewMode"
         anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-        current: root.svc.mode
-        model: [{ key: "rule", label: MihomoI18n.mode("rule") }, { key: "global", label: MihomoI18n.mode("global") }, { key: "direct", label: MihomoI18n.mode("direct") }]
-        onPicked: function(k) { root.svc.request("mode.set", { mode: k }, null) }
+        svc: root.svc
+        panel: root.panel
       }
     }
 
@@ -168,10 +168,10 @@ Item {
             Txt { text: "TUN" }
             Txt {
               text: MihomoI18n.t("tunHint") + (root.svc.status && root.svc.status.core && root.svc.status.core.tun_stack ? " · " + root.svc.status.core.tun_stack : "")
-              color: Commons.Color.muted; font.pixelSize: Style.font.bodySmall
+              color: Tone.faint; font.pixelSize: Style.font.bodySmall
             }
           }
-          Mihomo.Switch { id: tunSwitch; anchors.verticalCenter: parent.verticalCenter; checked: root.svc.tun; onToggled: root.svc.request("tun.set", { enable: !root.svc.tun }, null) }
+          Mihomo.Switch { id: tunSwitch; Accessible.name: "TUN"; anchors.verticalCenter: parent.verticalCenter; checked: root.svc.tun; onToggled: root.svc.request("tun.set", { enable: !root.svc.tun }, null) }
         }
       }
       Card {
@@ -279,6 +279,7 @@ Item {
         model: root.hour ? root.hour.rows : []
         Item {
           id: app
+          objectName: "overviewApp-" + modelData.key
           required property var modelData
           width: appsCol.width
           height: appName.height + Style.space(10)
@@ -299,7 +300,7 @@ Item {
               color: Commons.Color.accent
             }
           }
-          MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.panel.showPage("traffic") }
+          MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.panel.openTraffic(app.modelData.key) }
         }
       }
     }

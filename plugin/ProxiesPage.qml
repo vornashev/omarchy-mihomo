@@ -10,6 +10,8 @@ Item {
   property var svc
   property var panel
   property bool group: true
+  property bool showProviders: false
+  property var providers: []
   property var runtimeGroups: []
   // Bytes per group over the last week: {name: {up, down}}.
   property var groupTraffic: ({})
@@ -55,8 +57,8 @@ Item {
   property real dragViewY: 0
   property point dragScene
   // Reordering a filtered or delay-sorted view would be ambiguous.
-  readonly property bool canReorder: group && !search && !protocolFilter && !sourceFilter && !failedOnly && !sortDelay && (metadata.items || []).length > 1
-  readonly property bool typing: stage !== "list" || head.searchField.input.activeFocus || !!deleting || addingToGroup || entryMenu.visible || (quickSwitchCard && quickSwitchCard.popupOpen)
+  readonly property bool canReorder: group && !showProviders && !search && !protocolFilter && !sourceFilter && !failedOnly && !sortDelay && (metadata.items || []).length > 1
+  readonly property bool typing: stage !== "list" || head.searchField.input.activeFocus || !!deleting || addingToGroup || entryMenu.visible || (quickSwitchCard && quickSwitchCard.popupOpen) || (showProviders && providersPanel.typing)
   readonly property var listItems: (metadata.items || []).concat(group && runtimeGroups.some(function (g) {
     return g.name === "GLOBAL";
   }) && !(metadata.items || []).some(function (g) {
@@ -87,11 +89,20 @@ Item {
     });
   }
 
+  onVisibleItemsChanged: if (cursor >= visibleItems.length) cursor = 0
+
   function reload() {
     var generation = ++requestGeneration;
     svc.request("proxies.list", null, function (r, e) {
       if (!e && generation === requestGeneration)
         runtimeGroups = r || [];
+    });
+    svc.request("proxy_providers.list", null, function (r, e) {
+      if (!e && r && Array.isArray(r.items) && generation === requestGeneration) {
+        providers = r.items;
+        if (showProviders && providers.length === 0)
+          showProviders = false;
+      }
     });
     svc.request("latency.query", { hours: 24, points: 24 }, function (r, e) {
       if (!e && r && generation === requestGeneration)
@@ -191,13 +202,27 @@ Item {
       reload();
     });
   }
+  function showResult(query, isGroup) {
+    if (stage !== "list" || deleting || addingToGroup) return;
+    switchTab(isGroup);
+    search = query;
+    cursor = 0;
+    list.positionViewAtBeginning();
+  }
   function switchTab(isGroup) {
+    cursor = 0;
+    showProviders = false;
     group = isGroup;
     failedOnly = false;
     sortDelay = false;
     search = "";
     protocolFilter = "";
     sourceFilter = "";
+    reload();
+  }
+  function openProviders() {
+    showProviders = true;
+    search = "";
     reload();
   }
   function begin(state) {
@@ -298,24 +323,32 @@ Item {
     });
   }
   function remove() {
+    if (showProviders || stage !== "list" || typing) return;
     if (visibleItems[cursor] && visibleItems[cursor].source !== "builtin") {
       deleting = visibleItems[cursor];
       replacement = "";
     }
   }
   function move(dx, dy) {
+    if (showProviders || typing || !visibleItems.length) return;
     cursor = Math.max(0, Math.min(visibleItems.length - 1, cursor + dy));
     list.positionViewAtIndex(cursor, ListView.Contain);
   }
   function activate() {
+    if (showProviders || typing)
+      return;
     if (visibleItems[cursor])
       edit(visibleItems[cursor], false);
   }
   function textKey(t) {
+    if (t === "r") {
+      reload();
+      return;
+    }
+    if (showProviders)
+      return;
     if (t === "/")
       head.searchField.input.forceActiveFocus();
-    else if (t === "r")
-      reload();
     else if (t === "n")
       create();
   }
@@ -480,6 +513,7 @@ Item {
     }
     ListView {
       id: list
+      visible: !root.showProviders
       anchors.top: head.bottom
       anchors.topMargin: Style.space(12)
       anchors.bottom: parent.bottom
@@ -521,6 +555,7 @@ Item {
           id: groupCard
           ProxyGroupCard {
             id: card
+            hasCursor: root.cursor === entry.index
             onPopupOpenChanged: if (popupOpen) root.quickSwitchCard = card
             width: entry.width
             entry: entry.modelData
@@ -605,6 +640,17 @@ Item {
           }
         }
       }
+    }
+    ProxyProvidersPanel {
+      id: providersPanel
+      objectName: "proxyProvidersPanel"
+      visible: root.showProviders
+      anchors.fill: list
+      svc: root.svc
+      panel: root.panel
+      profileId: root.metadata.profile_id || ""
+      items: root.providers
+      onRefreshed: root.reload()
     }
   }
 

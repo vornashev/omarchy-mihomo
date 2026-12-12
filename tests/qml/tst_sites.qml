@@ -37,6 +37,7 @@ Rectangle {
   }
   QtObject {
     id: panel
+    property string siteId: ""
     property string notification: ""
     function notify(t) { notification = t }
     function forceKeys() {}
@@ -124,6 +125,25 @@ Rectangle {
       service.flush()
       verify(!page.busy)
       compare(Object.keys(page.results).length, 3)
+    }
+
+    function test_jump_sort_and_undo() {
+      panel.siteId = "b"
+      compare(page.current.id, "b")
+      page.sort = "delay"
+      page.results = ({ a: { ok: true, delay: 90 }, b: { ok: true, delay: 42 } })
+      compare(page.current.id, "b")
+      page.activate()
+      compare(last("sites.test").params.id, "b")
+      page.remove()
+      compare(page.current, null)
+      service.calls = []
+      page.remove()
+      compare(methods().length, 0)
+      page.textKey("u")
+      compare(last("sites.save").params.name, "GitHub")
+      compare(last("sites.order").params.ids, ["a", "n", "c"])
+      compare(page.current.name, "GitHub")
     }
 
     function test_keys_delete_and_reorder() {

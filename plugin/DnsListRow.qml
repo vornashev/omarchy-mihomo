@@ -8,6 +8,9 @@ Row {
   property string label: ""
   property string hint: ""
   // The value the core uses now, for the placeholder.
+  required property var panel
+  property string applied: ""
+  onAppliedChanged: field.text = applied
   property string profile: ""
   property alias text: field.text
   property alias input: field.input
@@ -26,6 +29,8 @@ Row {
     width: root.width - Style.space(186)
     anchors.verticalCenter: parent.verticalCenter
     placeholder: root.profile
-    onAccepted: { root.submit(text); input.focus = false }
+    dirty: text !== root.applied
+    onAccepted: { root.submit(text); input.focus = false; root.panel.forceKeys() }
+    onEscaped: { text = root.applied; input.focus = false; root.panel.forceKeys() }
   }
 }

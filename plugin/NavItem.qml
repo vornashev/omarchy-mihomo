@@ -10,6 +10,14 @@ Rectangle {
   property int badge: 0
   property bool selected: false
   signal clicked()
+  activeFocusOnTab: true
+  Accessible.role: Accessible.Button
+  Accessible.name: label
+  Accessible.onPressAction: clicked()
+  Keys.onReturnPressed: clicked()
+  Keys.onSpacePressed: clicked()
+  border.width: activeFocus ? 1 : 0
+  border.color: Tone.focusRing
   Hint {
     visible: ma.containsMouse && !ma.pressed
     text: root.label

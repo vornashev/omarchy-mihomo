@@ -37,6 +37,8 @@ Item {
   function captureBaseline() {
     originalDraft = Models.clone(draft);
     baselineMembers = memberOf.slice();
+    yamlBaseline = yamlText;
+    editedBeforeYaml = false;
   }
   Component.onCompleted: captureBaseline()
   function testNode() {
@@ -64,17 +66,25 @@ Item {
         return;
       }
       conflict = r;
-      remoteYaml = r.items[0].yaml || "";
       compareYaml = false;
-      localYaml = yamlMode ? yamlText : "";
-      if (!yamlMode)
-        svc.request("proxy_config.convert", {
-          definition: draft
-        }, function (converted, err) {
-          if (!err)
-            localYaml = converted.yaml;
-        });
+      remoteYaml = "";
+      localYaml = "";
     });
+  }
+  function showYamlDiff() {
+    compareYaml = !compareYaml
+    if (!compareYaml || !conflict) return
+    var source = conflict
+    function format(definition, local) {
+      svc.request("proxy_config.convert", { definition: Nodes.redacted(definition) }, function(r, err) {
+        if (root.conflict !== source) return
+        var value = err || !r ? MihomoI18n.t("loadFailed") : r.yaml
+        if (local) root.localYaml = value
+        else root.remoteYaml = value
+      })
+    }
+    format(draft, true)
+    format(source.items[0].definition, false)
   }
   function resolveConflict(keepMine) {
     if (!conflict)
@@ -83,7 +93,7 @@ Item {
     if (!keepMine) {
       draft = Models.clone(conflict.items[0].definition);
       memberOf = conflict.member_of || [];
-      yamlText = remoteYaml;
+      yamlText = conflict.items[0].yaml || "";
       dirty = false;
       issues = {};
       captureBaseline();
@@ -158,6 +168,8 @@ Item {
   property var draft: ({})
   property var memberOf: []
   property string yamlText: ""
+  property string yamlBaseline: ""
+  property bool editedBeforeYaml: false
   property bool yamlMode: false
   property bool dirty: false
   property bool busy: false
@@ -174,7 +186,8 @@ Item {
   signal draftChangedByUser
 
   function changed() {
-    dirty = true;
+    dirty = !original || (yamlMode ? editedBeforeYaml || yamlText !== yamlBaseline
+        : changes.length > 0 || JSON.stringify(memberOf) !== JSON.stringify(baselineMembers));
     applyState = "idle";
     draftChangedByUser();
   }
@@ -198,13 +211,44 @@ Item {
       p.member_of = memberOf;
     return p;
   }
-  function validate(callback) {
-    if (Object.keys(issues).some(function (k) {
-      return issues[k] !== "";
-    })) {
-      error = MihomoI18n.t("proxyFixFields");
-      return;
+  readonly property var invalidKeys: Object.keys(issues).filter(k => !!issues[k])
+  function issueSection(key) {
+    var field = { key: key.split(".")[0] }
+    return group ? Models.section(field, true) : Nodes.section(field, draft.type)
+  }
+  function focusIssue(item, name) {
+    if (!item.visible) return false
+    if (item.objectName === name) {
+      item.forceActiveFocus()
+      var view = scroll.contentItem
+      var y = item.mapToItem(view.contentItem, 0, 0).y
+      view.contentY = Math.max(0, Math.min(view.contentHeight - view.height, y - Style.space(42)))
+      return true
     }
+    for (var i = 0; i < item.children.length; i++) {
+      if (focusIssue(item.children[i], name)) return true
+    }
+    return false
+  }
+  function showIssue() {
+    if (!invalidKeys.length) return false
+    error = MihomoI18n.t("proxyFixFields")
+    var key = invalidKeys[0]
+    section = issueSection(key)
+    fieldSearch = ""
+    if (!group) {
+      if (section === "security") nodeForm.securityExpanded = true
+      if (section === "transport") nodeForm.transportExpanded = true
+      if (section === "advanced") {
+        nodeForm.muxExpanded = key.indexOf("smux.") === 0
+        nodeForm.networkExpanded = true
+      }
+    }
+    Qt.callLater(function() { root.focusIssue(scroll, "proxy-input-" + key.split(".").pop()) })
+    return true
+  }
+  function validate(callback) {
+    if (showIssue()) return;
     busy = true;
     error = "";
     svc.request("proxy_config.preview", params(), function (r, e) {
@@ -218,12 +262,7 @@ Item {
     });
   }
   function switchMode() {
-    if (Object.keys(issues).some(function (k) {
-      return issues[k] !== "";
-    })) {
-      error = MihomoI18n.t("proxyFixFields");
-      return;
-    }
+    if (showIssue()) return;
     // Syntax conversion is independent of full configuration validity.
     busy = true;
     error = "";
@@ -240,17 +279,18 @@ Item {
       }
       draft = r.definition;
       yamlText = r.yaml;
+      if (!yamlMode) {
+        yamlBaseline = yamlText;
+        editedBeforeYaml = dirty;
+      } else if (original && dirty) {
+        dirty = changes.length > 0 || JSON.stringify(memberOf) !== JSON.stringify(baselineMembers);
+      }
       yamlMode = !yamlMode;
       issues = {};
     });
   }
   function save() {
-    if (Object.keys(issues).some(function (k) {
-      return issues[k] !== "";
-    })) {
-      error = MihomoI18n.t("proxyFixFields");
-      return;
-    }
+    if (showIssue()) return;
     busy = true;
     error = "";
     applyState = "checking";
@@ -383,6 +423,7 @@ Item {
       visible: !root.yamlMode
       width: parent.width
       current: root.section
+      invalid: root.invalidKeys.map(k => root.issueSection(k))
       model: root.group ? [
         {
           key: "basic",
@@ -518,6 +559,7 @@ Item {
         editor: root
       }
       ProxyNodeForm {
+        id: nodeForm
         visible: !root.group && !root.yamlMode
         width: parent.width
         editor: root
@@ -578,7 +620,7 @@ Item {
           offline: "nodeSavedOffline",
           error: "nodeDraftKept",
           "restore-failed": "nodeRestoreFailed"
-        })[root.applyState] || (root.dirty ? "proxyChanges" : "proxyNoChanges"))
+        })[root.applyState] || (root.invalidKeys.length ? "proxyFixFields" : (!root.original || root.dirty) ? "proxyChanges" : "proxyNoChanges"))
       dim: true
       elide: Text.ElideRight
       font.pixelSize: Style.font.bodySmall
@@ -604,10 +646,12 @@ Item {
     }
     Btn {
       id: saveButton
+      objectName: "proxySave"
       text: MihomoI18n.t(root.applyState === "success" || root.applyState === "offline" ? "nodeDone" : "saveApply")
       primary: true
       busy: root.busy
-      enabled: !root.busy && (root.yamlMode || root.catalog.supported !== false)
+      enabled: !root.busy && (root.applyState === "success" || root.applyState === "offline"
+        || ((!root.original || root.dirty || root.invalidKeys.length) && (root.yamlMode || root.catalog.supported !== false)))
       onClicked: {
         if (root.applyState === "success" || root.applyState === "offline")
           root.saved(root.lastReloaded);
@@ -697,7 +741,7 @@ Item {
           }
           TextArea {
             width: parent.width
-            height: Style.space(220)
+            height: Math.max(Style.space(120), implicitHeight)
             readOnly: true
             selectByMouse: true
             text: parent.index === 0 ? root.localYaml : root.remoteYaml
@@ -723,7 +767,7 @@ Item {
       spacing: Style.space(8)
       Btn {
         text: MihomoI18n.t("nodeCompareYaml")
-        onClicked: root.compareYaml = !root.compareYaml
+        onClicked: root.showYamlDiff()
       }
       Btn {
         text: MihomoI18n.t("nodeTakeProfile")

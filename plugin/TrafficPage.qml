@@ -307,57 +307,67 @@ Item {
     Item {
       width: parent.width
       height: Style.space(28)
-      Row {
-        id: filterRow
+      Flickable {
+        id: filtersViewport
         height: parent.height
         width: parent.width - metricSeg.width - Style.space(8)
-        spacing: Style.space(8)
         clip: true
-        Field {
-          id: searchField
-          width: Style.space(250)
-          icon: Icons.search
-          placeholder: MihomoI18n.t("trafficSearch")
-          onTextChanged: root.search = text
-          onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
-        }
-        Rectangle {
-          visible: root.filters.length > 0
-          width: crumb.implicitWidth + Style.space(12); height: parent.height
-          radius: Style.cornerRadius
-          color: crumbMa.containsMouse ? Style.hoverFillFor(Commons.Color.popups.text, Commons.Color.accent) : "transparent"
-          Txt { id: crumb; anchors.centerIn: parent; text: Icons.back + " " + MihomoI18n.t("trafficAll"); color: Commons.Color.accent; font.pixelSize: Style.font.body }
-          MouseArea { id: crumbMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.resetAll() }
-        }
-        Repeater {
-          model: root.filters
+        contentWidth: filterRow.implicitWidth
+        contentHeight: height
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.HorizontalFlick
+        onContentWidthChanged: contentX = Math.max(0, contentWidth - width)
+        Row {
+          id: filterRow
+          height: parent.height
+          spacing: Style.space(8)
+          Field {
+            id: searchField
+            width: Style.space(root.filters.length ? 148 : 250)
+            input.onActiveFocusChanged: if (input.activeFocus) filtersViewport.contentX = 0
+            icon: Icons.search
+            placeholder: MihomoI18n.t("trafficSearch")
+            onTextChanged: root.search = text
+            onEscaped: { text = ""; input.focus = false; root.panel.forceKeys() }
+          }
           Rectangle {
-            required property var modelData
-            required property int index
-            objectName: "trafficChip"
-            readonly property var chip: TM.chipLabel(modelData, MihomoI18n.t)
-            readonly property color tone: modelData.exclude ? root.svc.red : Commons.Color.accent
-            anchors.verticalCenter: parent.verticalCenter
-            width: chipRow.implicitWidth + Style.space(14)
-            height: Style.space(24)
+            visible: root.filters.length > 0
+            width: crumb.implicitWidth + Style.space(12); height: parent.height
             radius: Style.cornerRadius
-            color: Util.alpha(tone, 0.12)
-            border.width: 1
-            border.color: Util.alpha(tone, 0.45)
-            Row {
-              id: chipRow
-              anchors.centerIn: parent
-              spacing: Style.space(6)
-              Txt { text: chip.dim; dim: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
-              Txt { text: chip.value; bold: true; color: modelData.exclude ? root.svc.red : Commons.Color.popups.text; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
-              Txt {
-                text: Icons.close; dim: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter
-                MouseArea { anchors.fill: parent; anchors.margins: -Style.space(3); cursorShape: Qt.PointingHandCursor; onClicked: root.removeFilter(index) }
+            color: crumbMa.containsMouse ? Style.hoverFillFor(Commons.Color.popups.text, Commons.Color.accent) : "transparent"
+            Txt { id: crumb; anchors.centerIn: parent; text: Icons.back + " " + MihomoI18n.t("trafficAll"); color: Commons.Color.accent; font.pixelSize: Style.font.body }
+            MouseArea { id: crumbMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.resetAll() }
+          }
+          Repeater {
+            model: root.filters
+            Rectangle {
+              required property var modelData
+              required property int index
+              objectName: "trafficChip"
+              readonly property var chip: TM.chipLabel(modelData, MihomoI18n.t)
+              readonly property color tone: modelData.exclude ? root.svc.red : Commons.Color.accent
+              anchors.verticalCenter: parent.verticalCenter
+              width: chipRow.implicitWidth + Style.space(14)
+              height: Style.space(24)
+              radius: Style.cornerRadius
+              color: Util.alpha(tone, 0.12)
+              border.width: 1
+              border.color: Util.alpha(tone, 0.45)
+              Row {
+                id: chipRow
+                anchors.centerIn: parent
+                spacing: Style.space(6)
+                Txt { text: chip.dim; dim: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
+                Txt { width: Math.min(implicitWidth, Style.space(185)); text: chip.value; bold: true; color: modelData.exclude ? root.svc.red : Commons.Color.popups.text; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter }
+                Txt {
+                  text: Icons.close; dim: true; font.pixelSize: Style.font.bodySmall; anchors.verticalCenter: parent.verticalCenter
+                  MouseArea { anchors.fill: parent; anchors.margins: -Style.space(3); cursorShape: Qt.PointingHandCursor; onClicked: root.removeFilter(index) }
+                }
               }
+              MouseArea { anchors.fill: parent; anchors.rightMargin: Style.space(18); cursorShape: Qt.PointingHandCursor; onClicked: root.invertFilter(index) }
+              HoverHandler { id: chipHover }
+              Hint { visible: chipHover.hovered; text: chip.value + "\n" + MihomoI18n.t("trafficChipHint") }
             }
-            MouseArea { anchors.fill: parent; anchors.rightMargin: Style.space(18); cursorShape: Qt.PointingHandCursor; onClicked: root.invertFilter(index) }
-            HoverHandler { id: chipHover }
-            Hint { visible: chipHover.hovered; text: MihomoI18n.t("trafficChipHint") }
           }
         }
       }
@@ -390,7 +400,7 @@ Item {
         Rectangle {
           required property var modelData
           width: (parent.width - root.gap * 3) / 4
-          height: Style.space(58)
+          height: Style.space(78)
           radius: Style.cornerRadius
           color: Util.alpha(Commons.Color.popups.text, 0.04)
           border.width: 1
@@ -401,15 +411,14 @@ Item {
             anchors.leftMargin: Style.space(12)
             spacing: Style.space(3)
             Txt { text: modelData[0]; faint: true; font.pixelSize: Style.font.bodySmall }
-            Row {
+            Column {
               width: parent.width
-              spacing: Style.space(8)
-              Txt { id: kv; text: modelData[1]; bold: true; font.pixelSize: Style.font.heading }
+              spacing: Style.space(1)
+              Txt { width: parent.width; text: modelData[1]; bold: true; font.pixelSize: Style.font.heading }
               Txt {
-                width: parent.width - kv.width - Style.space(8)
-                anchors.baseline: kv.baseline
+                width: parent.width
                 text: modelData[2]
-                color: modelData[3] === "warn" ? root.svc.peach : Util.alpha(Commons.Color.popups.text, 0.68)
+                color: modelData[3] === "warn" ? Tone.readable(root.svc.peach) : Tone.dim
                 font.pixelSize: Style.font.bodySmall
               }
             }
@@ -423,7 +432,7 @@ Item {
   Rectangle {
     id: chartCard
     anchors.top: head.bottom; anchors.topMargin: root.gap
-    anchors.bottom: bottomRow.top; anchors.bottomMargin: root.gap
+    anchors.bottom: dimRow.top; anchors.bottomMargin: root.gap
     width: parent.width
     radius: Style.cornerRadius
     color: Util.alpha(Commons.Color.popups.text, 0.04)
@@ -450,9 +459,17 @@ Item {
             spacing: Style.space(5)
             opacity: root.hidden[modelData.key] ? 0.35 : (root.litKey !== "" && root.litKey !== modelData.key ? 0.45 : 1)
             Rectangle { width: Style.space(8); height: width; radius: 2; color: modelData.color; anchors.verticalCenter: parent.verticalCenter }
-            Txt { text: modelData.label; dim: root.litKey !== modelData.key; bold: root.litKey === modelData.key; font.pixelSize: Style.font.body; font.strikeout: !!root.hidden[modelData.key] }
+            Txt {
+              width: Math.min(implicitWidth, Math.max(Style.space(28), (chartHead.width - chartTitle.width - Style.space(16)) / Math.max(1, root.chartSeries.length) - Style.space(26)))
+              text: modelData.label
+              dim: root.litKey !== modelData.key
+              bold: root.litKey === modelData.key
+              font.pixelSize: Style.font.body
+              font.strikeout: !!root.hidden[modelData.key]
+            }
             TapHandler { onTapped: root.toggleSeries(modelData.key); onDoubleTapped: root.soloSeries(modelData.key) }
-            HoverHandler { onHoveredChanged: root.setFocus(modelData.key, hovered) }
+            HoverHandler { id: legendHover; onHoveredChanged: root.setFocus(modelData.key, hovered) }
+            Hint { visible: legendHover.hovered; text: modelData.label }
           }
         }
       }
@@ -494,6 +511,21 @@ Item {
     }
   }
 
+  Row {
+    id: dimRow
+    anchors.bottom: bottomRow.top
+    anchors.bottomMargin: root.gap
+    spacing: Style.space(10)
+    Txt { text: MihomoI18n.t("trafficBy"); faint: true; bold: true; font.pixelSize: Style.font.bodySmall; font.letterSpacing: 1; anchors.verticalCenter: parent.verticalCenter }
+    Seg {
+      id: dimSeg
+      objectName: "trafficDims"
+      current: root.by
+      model: TM.DIMS.map(function(d) { return { key: d, label: MihomoI18n.t("trafficDims_" + d) } })
+      onPicked: function(k) { root.by = k }
+    }
+  }
+
   // Ranking and the side card.
   Item {
     id: bottomRow
@@ -510,20 +542,6 @@ Item {
       border.width: 1
       border.color: Util.alpha(Commons.Color.popups.text, 0.12)
 
-      Row {
-        id: dimRow
-        x: Style.space(12); y: Style.space(10)
-        spacing: Style.space(10)
-        Txt { text: MihomoI18n.t("trafficBy"); faint: true; bold: true; font.pixelSize: Style.font.bodySmall; font.letterSpacing: 1; anchors.verticalCenter: parent.verticalCenter }
-        Seg {
-          id: dimSeg
-          objectName: "trafficDims"
-          current: root.by
-          model: TM.DIMS.map(function(d) { return { key: d, label: MihomoI18n.t("trafficDims_" + d) } })
-          onPicked: function(k) { root.by = k }
-        }
-      }
-
       // Column widths shared by the header and rows.
       readonly property real wBar: Math.max(Style.space(60), Math.min(Style.space(130), width * 0.17))
       readonly property real wNum: Style.space(64)
@@ -532,7 +550,7 @@ Item {
 
       Item {
         id: colHead
-        x: Style.space(12); y: dimRow.y + dimRow.height + Style.space(8)
+        x: Style.space(12); y: Style.space(10)
         width: parent.width - Style.space(24) - Style.space(6)
         height: Style.space(14)
         Txt { x: Style.space(26); text: MihomoI18n.t("trafficDim_" + root.by); faint: true; font.pixelSize: Style.font.bodySmall }
@@ -649,6 +667,8 @@ Item {
 
       Row {
         id: hints
+        visible: !root.panel.large
+        height: visible ? implicitHeight : 0
         x: Style.space(20)
         anchors.bottom: parent.bottom; anchors.bottomMargin: Style.space(8)
         spacing: Style.space(14)

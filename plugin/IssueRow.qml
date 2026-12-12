@@ -34,7 +34,7 @@ Rectangle {
       Txt {
         width: parent.width
         text: MihomoI18n.t("issue_" + issue.id).arg(issue.detail || "")
-        color: issue.level === "info" ? Util.alpha(Commons.Color.popups.text, 0.68) : root.toneColor
+        color: issue.level === "info" ? Tone.dim : root.toneColor
         font.pixelSize: Style.font.body
         wrapMode: Text.Wrap
         maximumLineCount: 3

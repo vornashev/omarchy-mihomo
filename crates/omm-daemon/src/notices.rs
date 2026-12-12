@@ -1,15 +1,33 @@
 //! Turning state changes into notices: the core went down or came back,
 //! rules lost their group, a group has no working node left.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::json;
+use futures_util::future::join_all;
+use futures_util::stream::{self, StreamExt};
+use mihomo_api::model::Proxies;
+use serde_json::{Value, json};
 
 use crate::state::State;
 
 const GROUPS_EVERY: Duration = Duration::from_secs(60);
+/// Minimum time between repeated outage alerts for the same scope.
+const GROUP_ALERT_COOLDOWN_MS: i64 = 15 * 60_000;
+/// When DIRECT connectivity itself fails, wait before re-probing proxies.
+const OFFLINE_RECHECK_MS: i64 = 3 * 60_000;
+const CONFIRM_CONCURRENCY: usize = 6;
+const DIRECT_CHECK_TIMEOUT_MS: u32 = 3_000;
+const MAX_GROUPS_IN_NOTICE: usize = 20;
+const BUILTIN_NAMES: &[&str] = &["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"];
+const BUILTIN_TYPES: &[&str] = &["Direct", "Reject", "RejectDrop", "Pass", "PassRule", "Compatible", "Dns"];
+/// Diverse lightweight endpoints to distinguish a local/ISP outage from a proxy outage.
+const DIRECT_PROBES: &[&str] = &[
+    crate::methods::DEFAULT_TEST_URL,
+    "http://captive.apple.com/hotspot-detect.html",
+    "https://ya.ru",
+];
 
 pub async fn watch(state: Arc<State>) {
     let mut rx = state.watch_status();
@@ -22,7 +40,9 @@ pub async fn watch(state: Arc<State>) {
         // A stop or restart we run ourselves shows as an operation.
         let ours = now.core_operation.is_some() || prev.core_operation.is_some();
         let crashed = core.restarting || core.crashed_at.is_some() || core.error.is_some();
-        if !core.running && crashed && !ours && (prev.core.running || (down && prev.core.restarting != core.restarting)) {
+        let just_crashed = prev.core.running;
+        let gave_up = down && prev.core.restarting && !core.restarting;
+        if !core.running && crashed && !ours && (just_crashed || gave_up) {
             down = true;
             let log: Vec<String> = state.logs.lock().unwrap().snapshot().iter().rev().filter(|e| e.line.level == "error" || e.line.level == "fatal").take(3).map(|e| e.line.payload.clone()).collect();
             state.notify("core", "core_down", "critical", json!({ "restarting": core.restarting, "restart_count": core.restart_count, "error": core.error, "log": log }));
@@ -82,34 +102,552 @@ fn replacement(gone: &str, groups: &[String]) -> Option<String> {
         .cloned()
 }
 
+fn is_builtin(name: &str, proxy: Option<&mihomo_api::model::Proxy>) -> bool {
+    BUILTIN_NAMES.contains(&name)
+        || proxy.is_some_and(|px| BUILTIN_TYPES.contains(&px.kind.as_str()))
+}
+
+fn collect_leaf_nodes(
+    p: &Proxies,
+    name: &str,
+    depth: u8,
+    seen_groups: &mut BTreeSet<String>,
+    out: &mut BTreeSet<String>,
+) {
+    if depth == 0 {
+        return;
+    }
+    let Some(px) = p.proxies.get(name) else {
+        if !is_builtin(name, None) {
+            out.insert(name.to_owned());
+        }
+        return;
+    };
+    if is_builtin(name, Some(px)) {
+        return;
+    }
+    if px.is_group() {
+        if !seen_groups.insert(name.to_owned()) {
+            return;
+        }
+        for member in px.all.iter().flatten() {
+            collect_leaf_nodes(p, member, depth - 1, seen_groups, out);
+        }
+    } else {
+        out.insert(name.to_owned());
+    }
+}
+
+fn leaf_nodes(p: &Proxies, group: &str) -> Vec<String> {
+    let mut seen_groups = BTreeSet::new();
+    let mut leaves = BTreeSet::new();
+    collect_leaf_nodes(p, group, 8, &mut seen_groups, &mut leaves);
+    leaves.into_iter().collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeadGroup {
+    name: String,
+    nodes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeadSnapshot {
+    total_nodes: usize,
+    tested_nodes: usize,
+    dead_nodes: usize,
+    live_groups: usize,
+    ignored_dead_groups: usize,
+    groups: Vec<DeadGroup>,
+}
+
+impl DeadSnapshot {
+    /// True when every tested proxy node across the profile failed, and either
+    /// every node was tested or no user-facing group has a working node left.
+    fn all_nodes_dead(&self) -> bool {
+        self.tested_nodes > 0
+            && self.dead_nodes == self.tested_nodes
+            && (self.dead_nodes == self.total_nodes || self.live_groups == 0)
+    }
+
+    fn names(&self) -> BTreeSet<String> {
+        self.groups.iter().map(|g| g.name.clone()).collect()
+    }
+
+    /// Unique dead leaf nodes across `target_groups` (or all dead nodes on a global outage).
+    fn nodes_to_confirm(&self, target_groups: &BTreeSet<String>) -> Vec<String> {
+        let mut nodes = BTreeSet::new();
+        for g in &self.groups {
+            if self.all_nodes_dead() || target_groups.contains(&g.name) {
+                nodes.extend(g.nodes.iter().cloned());
+            }
+        }
+        nodes.into_iter().collect()
+    }
+}
+
+/// Inspect all proxy groups and leaf nodes for failures.
+/// Skips `GLOBAL`, hidden groups, and non-strict `AUTO-*` per-host groups.
+fn dead_snapshot(p: &Proxies, strict: &[String]) -> DeadSnapshot {
+    let mut total_nodes = 0usize;
+    let mut tested_nodes = 0usize;
+    let mut dead_nodes = 0usize;
+    for (name, px) in &p.proxies {
+        if px.is_group() || is_builtin(name, Some(px)) {
+            continue;
+        }
+        total_nodes += 1;
+        if let Some(d) = px.last_delay() {
+            tested_nodes += 1;
+            if d == 0 {
+                dead_nodes += 1;
+            }
+        }
+    }
+
+    let mut groups = Vec::new();
+    let mut live_groups = 0usize;
+    let mut ignored_dead_groups = 0usize;
+    for g in crate::methods::groups(p) {
+        if g.name == "GLOBAL" {
+            continue;
+        }
+        let is_strict = strict.iter().any(|s| s == &g.name);
+        let is_hidden = p.proxies.get(&g.name).and_then(|px| px.hidden) == Some(true);
+        let is_auto = g.name.starts_with("AUTO-");
+        let leaves = leaf_nodes(p, &g.name);
+        if leaves.is_empty() {
+            continue;
+        }
+        // Never tested is unknown, not dead.
+        let dead = leaves
+            .iter()
+            .all(|n| p.proxies.get(n).and_then(|x| x.last_delay()) == Some(0));
+        if dead {
+            if !is_strict && (is_hidden || is_auto) {
+                ignored_dead_groups += 1;
+            } else {
+                groups.push(DeadGroup { name: g.name, nodes: leaves });
+            }
+        } else if is_strict || (!is_hidden && !is_auto) {
+            live_groups += 1;
+        }
+    }
+
+    DeadSnapshot {
+        total_nodes,
+        tested_nodes,
+        dead_nodes,
+        live_groups,
+        ignored_dead_groups,
+        groups,
+    }
+}
+
 /// Groups whose every node failed its latest health check.
-fn dead_groups(p: &mihomo_api::model::Proxies) -> Vec<(String, usize)> {
-    crate::methods::groups(p)
+#[cfg(test)]
+fn dead_groups(p: &Proxies) -> Vec<(String, usize)> {
+    dead_snapshot(p, &[])
+        .groups
         .into_iter()
-        .filter(|g| g.name != "GLOBAL")
-        .filter_map(|g| {
-            let nodes: Vec<_> = g
-                .members
+        .map(|g| (g.name, g.nodes.len()))
+        .collect()
+}
+
+#[derive(Debug, Clone)]
+struct GroupUsage {
+    name: String,
+    nodes: usize,
+    rules: usize,
+    connections: usize,
+    strict: bool,
+    hosts: Vec<Value>,
+}
+
+#[derive(Debug, Clone)]
+struct OutageAlert {
+    at: i64,
+    all_nodes: bool,
+    single_group: Option<String>,
+    alerted_groups: BTreeSet<String>,
+    strict: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct PendingNotice {
+    key: String,
+    kind: &'static str,
+    urgency: &'static str,
+    data: Value,
+}
+
+#[derive(Debug, Default)]
+struct GroupMonitor {
+    primed: bool,
+    known_dead: BTreeSet<String>,
+    outage_alert: Option<OutageAlert>,
+    last_outage_alert_at: Option<i64>,
+    strict_alerted: HashMap<String, i64>,
+    last_strict_alert_at: HashMap<String, i64>,
+    offline_until: i64,
+}
+
+impl GroupMonitor {
+    /// Handle the start of a tick: baseline on first run, emit recovery notices
+    /// for groups that came back, and return newly dead group names that need
+    /// confirmation before alerting.
+    fn begin_tick(&mut self, snap: &DeadSnapshot, p: &Proxies, now: i64) -> (Vec<PendingNotice>, BTreeSet<String>) {
+        let names = snap.names();
+        if !self.primed {
+            self.primed = true;
+            self.known_dead = names;
+            return (Vec::new(), BTreeSet::new());
+        }
+
+        let mut actions = Vec::new();
+
+        // Recoveries for individual strict groups.
+        let recovered_strict: Vec<String> = self
+            .strict_alerted
+            .keys()
+            .filter(|g| !names.contains(*g))
+            .cloned()
+            .collect();
+        for gone in recovered_strict {
+            if let Some(at) = self.strict_alerted.remove(&gone) {
+                let node = p.proxies.get(&gone).and_then(|g| g.now.clone());
+                let delay = node
+                    .as_deref()
+                    .and_then(|n| p.proxies.get(n))
+                    .and_then(|n| n.last_delay());
+                actions.push(PendingNotice {
+                    key: format!("group:{gone}"),
+                    kind: "strict_up",
+                    urgency: "low",
+                    data: json!({
+                        "group": gone,
+                        "down_ms": (now - at).max(0),
+                        "node": node,
+                        "delay": delay,
+                    }),
+                });
+            }
+        }
+
+        // Recovery for the collapsed non-strict / global outage card.
+        if let Some(oa) = &self.outage_alert
+            && oa.alerted_groups.is_disjoint(&names)
+        {
+            let oa = self.outage_alert.take().unwrap();
+            let down_ms = (now - oa.at).max(0);
+            if let Some(group) = oa.single_group {
+                actions.push(PendingNotice {
+                    key: "groups:down".into(),
+                    kind: "group_alive",
+                    urgency: "low",
+                    data: json!({ "group": group, "down_ms": down_ms }),
+                });
+            } else {
+                actions.push(PendingNotice {
+                    key: "groups:down".into(),
+                    kind: "groups_alive",
+                    urgency: "low",
+                    data: json!({
+                        "count": oa.alerted_groups.len(),
+                        "all_nodes": oa.all_nodes,
+                        "down_ms": down_ms,
+                        "strict": oa.strict,
+                    }),
+                });
+            }
+        }
+
+        // Drop groups that recovered from `known_dead`.
+        self.known_dead.retain(|g| names.contains(g));
+
+        if now < self.offline_until {
+            return (actions, BTreeSet::new());
+        }
+
+        let fresh: BTreeSet<String> = names
+            .iter()
+            .filter(|n| !self.known_dead.contains(*n))
+            .cloned()
+            .collect();
+        (actions, fresh)
+    }
+
+    fn mark_offline(&mut self, now: i64) {
+        self.offline_until = now + OFFLINE_RECHECK_MS;
+    }
+
+    /// Turn a post-reprobe snapshot and group usage stats into at most one
+    /// collapsed non-strict/global outage alert plus any standalone strict alerts.
+    fn finish_confirmed(
+        &mut self,
+        snap: &DeadSnapshot,
+        usage: &[GroupUsage],
+        now: i64,
+    ) -> Vec<PendingNotice> {
+        let names = snap.names();
+        let fresh: BTreeSet<String> = names
+            .iter()
+            .filter(|n| !self.known_dead.contains(*n))
+            .cloned()
+            .collect();
+        self.known_dead = names;
+
+        if fresh.is_empty() {
+            return Vec::new();
+        }
+
+        let mut actions = Vec::new();
+
+        // Branch A: Every tested proxy node in the profile is dead (with internet up).
+        // Collapse everything (including strict groups) into ONE single card.
+        if snap.all_nodes_dead() {
+            let mut sorted: Vec<&GroupUsage> = usage.iter().collect();
+            sorted.sort_by(|a, b| {
+                b.strict
+                    .cmp(&a.strict)
+                    .then_with(|| b.connections.cmp(&a.connections))
+                    .then_with(|| b.rules.cmp(&a.rules))
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            let strict_names: Vec<String> = sorted
                 .iter()
-                .filter(|m| {
-                    !matches!(
-                        m.name.as_str(),
-                        "DIRECT" | "REJECT" | "REJECT-DROP" | "PASS" | "COMPATIBLE"
-                    )
-                })
+                .filter(|g| g.strict)
+                .map(|g| g.name.clone())
                 .collect();
-            // Never tested is unknown, not dead.
-            let dead = !nodes.is_empty() && nodes.iter().all(|m| m.delay == Some(0));
-            dead.then(|| (g.name.clone(), nodes.len()))
+            let total_conns: usize = sorted.iter().map(|g| g.connections).sum();
+            let cooled = self
+                .last_outage_alert_at
+                .is_none_or(|t| now - t >= GROUP_ALERT_COOLDOWN_MS);
+            let escalating = self.outage_alert.as_ref().is_some_and(|oa| !oa.all_nodes);
+
+            if (self.outage_alert.is_none() && cooled) || escalating {
+                let items: Vec<Value> = sorted
+                    .iter()
+                    .take(MAX_GROUPS_IN_NOTICE)
+                    .map(|g| {
+                        json!({
+                            "name": g.name,
+                            "nodes": g.nodes,
+                            "rules": g.rules,
+                            "connections": g.connections,
+                            "strict": g.strict,
+                            "hosts": g.hosts,
+                        })
+                    })
+                    .collect();
+                let urgency = if !strict_names.is_empty() { "critical" } else { "normal" };
+                actions.push(PendingNotice {
+                    key: "groups:down".into(),
+                    kind: "dead_groups",
+                    urgency,
+                    data: json!({
+                        "all_nodes": true,
+                        "dead_nodes": snap.dead_nodes,
+                        "total_nodes": snap.total_nodes,
+                        "groups": items,
+                        "total_groups": sorted.len(),
+                        "strict": strict_names,
+                        "connections": total_conns,
+                        "ignored_groups": snap.ignored_dead_groups,
+                    }),
+                });
+                self.outage_alert = Some(OutageAlert {
+                    at: now,
+                    all_nodes: true,
+                    single_group: None,
+                    alerted_groups: sorted.iter().map(|g| g.name.clone()).collect(),
+                    strict: strict_names,
+                });
+                self.last_outage_alert_at = Some(now);
+            }
+            return actions;
+        }
+
+        // Branch B: Partial outage — some nodes are alive, some groups failed.
+        for g in usage.iter().filter(|g| g.strict && fresh.contains(&g.name)) {
+            let cooled = self
+                .last_strict_alert_at
+                .get(&g.name)
+                .is_none_or(|t| now - t >= GROUP_ALERT_COOLDOWN_MS);
+            if !self.strict_alerted.contains_key(&g.name) && cooled {
+                actions.push(PendingNotice {
+                    key: format!("group:{}", g.name),
+                    kind: "strict_down",
+                    urgency: "critical",
+                    data: json!({
+                        "group": g.name,
+                        "nodes": g.nodes,
+                        "hosts": g.hosts,
+                    }),
+                });
+                self.strict_alerted.insert(g.name.clone(), now);
+                self.last_strict_alert_at.insert(g.name.clone(), now);
+            }
+        }
+
+        // Non-strict groups: only alert about groups with active connections or recent failures.
+        let mut active: Vec<&GroupUsage> = usage
+            .iter()
+            .filter(|g| !g.strict && (g.connections > 0 || !g.hosts.is_empty()))
+            .collect();
+        let has_fresh_active = active.iter().any(|g| fresh.contains(&g.name));
+        let cooled = self
+            .last_outage_alert_at
+            .is_none_or(|t| now - t >= GROUP_ALERT_COOLDOWN_MS);
+
+        if has_fresh_active && self.outage_alert.is_none() && cooled {
+            active.sort_by(|a, b| {
+                b.connections
+                    .cmp(&a.connections)
+                    .then_with(|| b.hosts.len().cmp(&a.hosts.len()))
+                    .then_with(|| b.rules.cmp(&a.rules))
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            if active.len() == 1 {
+                let g = active[0];
+                actions.push(PendingNotice {
+                    key: "groups:down".into(),
+                    kind: "dead_group",
+                    urgency: "normal",
+                    data: json!({
+                        "group": g.name,
+                        "nodes": g.nodes,
+                        "rules": g.rules,
+                        "connections": g.connections,
+                    }),
+                });
+                self.outage_alert = Some(OutageAlert {
+                    at: now,
+                    all_nodes: false,
+                    single_group: Some(g.name.clone()),
+                    alerted_groups: [g.name.clone()].into_iter().collect(),
+                    strict: Vec::new(),
+                });
+            } else {
+                let total_conns: usize = active.iter().map(|g| g.connections).sum();
+                let items: Vec<Value> = active
+                    .iter()
+                    .take(MAX_GROUPS_IN_NOTICE)
+                    .map(|g| {
+                        json!({
+                            "name": g.name,
+                            "nodes": g.nodes,
+                            "rules": g.rules,
+                            "connections": g.connections,
+                            "strict": false,
+                            "hosts": g.hosts,
+                        })
+                    })
+                    .collect();
+                actions.push(PendingNotice {
+                    key: "groups:down".into(),
+                    kind: "dead_groups",
+                    urgency: "normal",
+                    data: json!({
+                        "all_nodes": false,
+                        "dead_nodes": snap.dead_nodes,
+                        "total_nodes": snap.total_nodes,
+                        "groups": items,
+                        "total_groups": active.len(),
+                        "strict": [],
+                        "connections": total_conns,
+                        "ignored_groups": snap.ignored_dead_groups,
+                    }),
+                });
+                self.outage_alert = Some(OutageAlert {
+                    at: now,
+                    all_nodes: false,
+                    single_group: None,
+                    alerted_groups: active.iter().map(|g| g.name.clone()).collect(),
+                    strict: Vec::new(),
+                });
+            }
+            self.last_outage_alert_at = Some(now);
+        }
+
+        actions
+    }
+}
+
+async fn confirm_dead_nodes(state: &State, nodes: Vec<String>) {
+    stream::iter(nodes)
+        .for_each_concurrent(CONFIRM_CONCURRENCY, |node| async move {
+            let _ = state
+                .core
+                .proxy_delay(
+                    &node,
+                    crate::methods::DEFAULT_TEST_URL,
+                    crate::methods::DEFAULT_TEST_TIMEOUT_MS,
+                )
+                .await;
+        })
+        .await;
+}
+
+/// True when at least one lightweight endpoint responds over DIRECT.
+/// Prevents blaming proxy groups when the router/ISP has lost internet.
+async fn direct_online(state: &State) -> bool {
+    let probes = DIRECT_PROBES.iter().map(|url| {
+        state
+            .core
+            .proxy_delay("DIRECT", url, DIRECT_CHECK_TIMEOUT_MS)
+    });
+    join_all(probes)
+        .await
+        .into_iter()
+        .any(|r| r.is_ok_and(|d| d.delay > 0))
+}
+
+async fn collect_usage(state: &State, snap: &DeadSnapshot, strict: &[String]) -> Vec<GroupUsage> {
+    // Prefer mihomo's active rules (profile + user rules); fall back to user rules.
+    let rule_targets: Vec<String> = match state.core.rules().await {
+        Ok(r) => r.rules.into_iter().map(|rule| rule.proxy).collect(),
+        Err(_) => state
+            .config
+            .rules()
+            .await
+            .map(|(r, _)| {
+                r.into_iter()
+                    .filter(|s| s.rule.enabled)
+                    .map(|s| s.rule.target)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    let conns = state
+        .core
+        .connections()
+        .await
+        .map(|c| c.connections)
+        .unwrap_or_default();
+
+    snap.groups
+        .iter()
+        .map(|g| {
+            let n_rules = rule_targets.iter().filter(|t| *t == &g.name).count();
+            let n_conns = conns
+                .iter()
+                .filter(|c| c.chains.iter().any(|x| x == &g.name))
+                .count();
+            GroupUsage {
+                name: g.name.clone(),
+                nodes: g.nodes.len(),
+                rules: n_rules,
+                connections: n_conns,
+                strict: strict.iter().any(|s| s == &g.name),
+                hosts: failing_hosts(state, &g.name),
+            }
         })
         .collect()
 }
 
 pub async fn watch_groups(state: Arc<State>) {
-    // `None` until the first look: groups already dead when the daemon
-    // starts are not news on every restart — unless they are strict, where
-    // every minute of a silent outage matters.
-    let mut known: Option<BTreeSet<String>> = None;
+    let mut monitor = GroupMonitor::default();
     let mut tick = tokio::time::interval(GROUPS_EVERY);
     loop {
         tick.tick().await;
@@ -121,59 +659,38 @@ pub async fn watch_groups(state: Arc<State>) {
             continue;
         };
         let strict = state.autofix.lock().unwrap().settings.strict_groups.clone();
-        let dead = dead_groups(&p);
-        let names: BTreeSet<String> = dead.iter().map(|(n, _)| n.clone()).collect();
-        let first = known.is_none();
-        let before = known.replace(names.clone()).unwrap_or_default();
-        let fresh: Vec<_> = dead
-            .iter()
-            .filter(|(n, _)| !before.contains(n) && (!first || strict.contains(n)))
-            .collect();
-        if !fresh.is_empty() {
-            let rules = state
-                .config
-                .rules()
-                .await
-                .map(|(r, _)| r)
-                .unwrap_or_default();
-            let conns = state
-                .core
-                .connections()
-                .await
-                .map(|c| c.connections)
-                .unwrap_or_default();
-            for (group, nodes) in fresh {
-                if strict.contains(group) {
-                    state.notify(&format!("group:{group}"), "strict_down", "critical", json!({ "group": group, "nodes": nodes, "hosts": failing_hosts(&state, group) }));
-                    continue;
-                }
-                let n_rules = rules
-                    .iter()
-                    .filter(|s| s.rule.enabled && &s.rule.target == group)
-                    .count();
-                let n_conns = conns
-                    .iter()
-                    .filter(|c| c.chains.iter().any(|x| x == group))
-                    .count();
-                state.notify(&format!("group:{group}"), "dead_group", "normal", json!({ "group": group, "nodes": nodes, "rules": n_rules, "connections": n_conns }));
-            }
+        let snap = dead_snapshot(&p, &strict);
+        let now = crate::problems::now_ms();
+        let (recoveries, fresh) = monitor.begin_tick(&snap, &p, now);
+        for n in recoveries {
+            state.notify(&n.key, n.kind, n.urgency, n.data);
         }
-        for gone in before.difference(&names) {
-            let key = format!("group:{gone}");
-            match state.notice(&key) {
-                Some(n) if n.kind == "dead_group" => {
-                    state.notify(&key, "group_alive", "low", json!({ "group": gone }))
-                }
-                Some(n) if n.kind == "strict_down" => {
-                    let node = p.proxies.get(gone).and_then(|g| g.now.clone());
-                    let delay = node
-                        .as_deref()
-                        .and_then(|n| p.proxies.get(n))
-                        .and_then(|n| n.last_delay());
-                    state.notify(&key, "strict_up", "low", json!({ "group": gone, "down_ms": crate::problems::now_ms() - n.at, "node": node, "delay": delay }));
-                }
-                _ => {}
-            }
+        if fresh.is_empty() {
+            continue;
+        }
+
+        // Actively re-probe the failing leaf nodes once before alerting so a
+        // transient hiccup or stale post-sleep probe never spams the user.
+        let to_confirm = snap.nodes_to_confirm(&fresh);
+        confirm_dead_nodes(&state, to_confirm).await;
+        if !state.core_running() || state.network_quiet() {
+            continue;
+        }
+        let Ok(p2) = state.core.proxies().await else {
+            continue;
+        };
+        let confirmed = dead_snapshot(&p2, &strict);
+        let now = crate::problems::now_ms();
+
+        if confirmed.all_nodes_dead() && !direct_online(&state).await {
+            tracing::debug!("all proxy nodes failed and DIRECT is offline; suppressing alerts");
+            monitor.mark_offline(now);
+            continue;
+        }
+
+        let usage = collect_usage(&state, &confirmed, &strict).await;
+        for n in monitor.finish_confirmed(&confirmed, &usage, now) {
+            state.notify(&n.key, n.kind, n.urgency, n.data);
         }
     }
 }
@@ -290,6 +807,141 @@ mod tests {
         }}))
         .unwrap();
         assert_eq!(dead_groups(&p), vec![("AI".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn skips_auto_and_hidden_and_resolves_nested_groups() {
+        let p: Proxies = serde_json::from_value(json!({ "proxies": {
+            "PROXY": { "name": "PROXY", "type": "Selector", "all": ["SUB"] },
+            "SUB": { "name": "SUB", "type": "URLTest", "all": ["a", "b"], "hidden": true },
+            "AUTO-wttr-in": { "name": "AUTO-wttr-in", "type": "URLTest", "all": ["a", "b"] },
+            "AUTO-strict": { "name": "AUTO-strict", "type": "URLTest", "all": ["a", "b"] },
+            "a": { "name": "a", "type": "Vless", "history": [{ "delay": 0 }] },
+            "b": { "name": "b", "type": "Vless", "history": [{ "delay": 0 }] }
+        }}))
+        .unwrap();
+        let snap = dead_snapshot(&p, &["AUTO-strict".to_owned()]);
+        let names: Vec<&str> = snap.groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, vec!["AUTO-strict", "PROXY"]);
+        assert_eq!(snap.ignored_dead_groups, 2, "hidden SUB and non-strict AUTO-wttr-in ignored");
+        assert!(snap.all_nodes_dead());
+        assert_eq!(snap.groups[1].nodes, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn all_nodes_dead_collapses_into_one_card_and_recovers_once() {
+        let alive_p: Proxies = serde_json::from_value(json!({ "proxies": {
+            "AI": { "name": "AI", "type": "Selector", "all": ["n1"] },
+            "PROXY": { "name": "PROXY", "type": "Selector", "all": ["n2", "n3"] },
+            "YOUTUBE": { "name": "YOUTUBE", "type": "Selector", "all": ["n2", "n3"] },
+            "AUTO-wttr-in": { "name": "AUTO-wttr-in", "type": "URLTest", "all": ["n2", "n3"] },
+            "n1": { "name": "n1", "type": "Vless", "history": [{ "delay": 50 }] },
+            "n2": { "name": "n2", "type": "Vless", "history": [{ "delay": 60 }] },
+            "n3": { "name": "n3", "type": "Vless", "history": [{ "delay": 70 }] }
+        }}))
+        .unwrap();
+        let dead_p: Proxies = serde_json::from_value(json!({ "proxies": {
+            "AI": { "name": "AI", "type": "Selector", "all": ["n1"] },
+            "PROXY": { "name": "PROXY", "type": "Selector", "all": ["n2", "n3"] },
+            "YOUTUBE": { "name": "YOUTUBE", "type": "Selector", "all": ["n2", "n3"] },
+            "AUTO-wttr-in": { "name": "AUTO-wttr-in", "type": "URLTest", "all": ["n2", "n3"] },
+            "n1": { "name": "n1", "type": "Vless", "history": [{ "delay": 0 }] },
+            "n2": { "name": "n2", "type": "Vless", "history": [{ "delay": 0 }] },
+            "n3": { "name": "n3", "type": "Vless", "history": [{ "delay": 0 }] }
+        }}))
+        .unwrap();
+        let strict = vec!["AI".to_owned()];
+        let mut m = GroupMonitor::default();
+        // Prime on healthy state.
+        let (rec, fresh) = m.begin_tick(&dead_snapshot(&alive_p, &strict), &alive_p, 1_000);
+        assert!(rec.is_empty() && fresh.is_empty());
+
+        // Total outage: all 3 nodes die.
+        let snap = dead_snapshot(&dead_p, &strict);
+        let (rec, fresh) = m.begin_tick(&snap, &dead_p, 61_000);
+        assert!(rec.is_empty());
+        assert_eq!(fresh.len(), 3);
+        let usage = vec![
+            GroupUsage { name: "AI".into(), nodes: 1, rules: 1, connections: 0, strict: true, hosts: vec![] },
+            GroupUsage { name: "PROXY".into(), nodes: 2, rules: 10, connections: 20, strict: false, hosts: vec![] },
+            GroupUsage { name: "YOUTUBE".into(), nodes: 2, rules: 2, connections: 11, strict: false, hosts: vec![] },
+        ];
+        let alerts = m.finish_confirmed(&snap, &usage, 62_000);
+        assert_eq!(alerts.len(), 1, "must collapse all groups + strict into 1 card");
+        assert_eq!(alerts[0].key, "groups:down");
+        assert_eq!(alerts[0].kind, "dead_groups");
+        assert_eq!(alerts[0].urgency, "critical");
+        assert_eq!(alerts[0].data["all_nodes"], json!(true));
+        assert_eq!(alerts[0].data["strict"], json!(["AI"]));
+        assert_eq!(alerts[0].data["ignored_groups"], json!(1));
+
+        // Recovery: single groups_alive card replaces groups:down.
+        let (rec, fresh) = m.begin_tick(&dead_snapshot(&alive_p, &strict), &alive_p, 182_000);
+        assert!(fresh.is_empty());
+        assert_eq!(rec.len(), 1);
+        assert_eq!(rec[0].key, "groups:down");
+        assert_eq!(rec[0].kind, "groups_alive");
+        assert_eq!(rec[0].data["all_nodes"], json!(true));
+    }
+
+    #[test]
+    fn partial_outage_skips_idle_groups_and_flaps_within_cooldown() {
+        let alive_p: Proxies = serde_json::from_value(json!({ "proxies": {
+            "OK": { "name": "OK", "type": "Selector", "all": ["live"] },
+            "TikTok": { "name": "TikTok", "type": "Selector", "all": ["dead"] },
+            "PROXY": { "name": "PROXY", "type": "Selector", "all": ["dead"] },
+            "YOUTUBE": { "name": "YOUTUBE", "type": "Selector", "all": ["dead"] },
+            "live": { "name": "live", "type": "Vless", "history": [{ "delay": 50 }] },
+            "dead": { "name": "dead", "type": "Vless", "history": [{ "delay": 60 }] }
+        }}))
+        .unwrap();
+        let partial_p: Proxies = serde_json::from_value(json!({ "proxies": {
+            "OK": { "name": "OK", "type": "Selector", "all": ["live"] },
+            "TikTok": { "name": "TikTok", "type": "Selector", "all": ["dead"] },
+            "PROXY": { "name": "PROXY", "type": "Selector", "all": ["dead"] },
+            "YOUTUBE": { "name": "YOUTUBE", "type": "Selector", "all": ["dead"] },
+            "live": { "name": "live", "type": "Vless", "history": [{ "delay": 50 }] },
+            "dead": { "name": "dead", "type": "Vless", "history": [{ "delay": 0 }] }
+        }}))
+        .unwrap();
+        let mut m = GroupMonitor::default();
+        m.begin_tick(&dead_snapshot(&alive_p, &[]), &alive_p, 0);
+
+        // Idle groups only -> zero notifications.
+        let snap = dead_snapshot(&partial_p, &[]);
+        assert!(!snap.all_nodes_dead());
+        m.begin_tick(&snap, &partial_p, 60_000);
+        let idle = vec![
+            GroupUsage { name: "TikTok".into(), nodes: 1, rules: 0, connections: 0, strict: false, hosts: vec![] },
+            GroupUsage { name: "PROXY".into(), nodes: 1, rules: 1, connections: 0, strict: false, hosts: vec![] },
+            GroupUsage { name: "YOUTUBE".into(), nodes: 1, rules: 1, connections: 0, strict: false, hosts: vec![] },
+        ];
+        assert!(m.finish_confirmed(&snap, &idle, 61_000).is_empty(), "idle non-strict groups stay quiet");
+
+        // Recover, then drop with 2 active groups -> 1 collapsed dead_groups card.
+        m.begin_tick(&dead_snapshot(&alive_p, &[]), &alive_p, 120_000);
+        m.begin_tick(&snap, &partial_p, 180_000);
+        let active = vec![
+            GroupUsage { name: "TikTok".into(), nodes: 1, rules: 0, connections: 0, strict: false, hosts: vec![] },
+            GroupUsage { name: "PROXY".into(), nodes: 1, rules: 1, connections: 5, strict: false, hosts: vec![] },
+            GroupUsage { name: "YOUTUBE".into(), nodes: 1, rules: 1, connections: 3, strict: false, hosts: vec![] },
+        ];
+        let alerts = m.finish_confirmed(&snap, &active, 181_000);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].kind, "dead_groups");
+        assert_eq!(alerts[0].data["total_groups"], json!(2));
+
+        // Flap back up and down within 15-min cooldown -> suppressed.
+        let (rec, _) = m.begin_tick(&dead_snapshot(&alive_p, &[]), &alive_p, 240_000);
+        assert_eq!(rec.len(), 1);
+        m.begin_tick(&snap, &partial_p, 300_000);
+        assert!(m.finish_confirmed(&snap, &active, 301_000).is_empty(), "cooldown suppresses flap");
+
+        // After cooldown elapses -> alerts again.
+        m.begin_tick(&dead_snapshot(&alive_p, &[]), &alive_p, 360_000);
+        m.begin_tick(&snap, &partial_p, 181_000 + GROUP_ALERT_COOLDOWN_MS);
+        let again = m.finish_confirmed(&snap, &active, 181_000 + GROUP_ALERT_COOLDOWN_MS);
+        assert_eq!(again.len(), 1);
     }
 
     #[test]

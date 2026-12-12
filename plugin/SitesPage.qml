@@ -16,7 +16,12 @@ Item {
   // Site id → cached icon file; ids asked for once per page.
   property var icons: ({})
   property var iconAsked: ({})
-  property int cursor: 0
+  property alias cursor: selection.index
+  ListSelection {
+    id: selection
+    items: root.shown
+    onReveal: function(row) { grid.positionViewAtIndex(row, GridView.Contain) }
+  }
   property string sort: "custom"
   property bool loaded: false
   property var exitIp: null
@@ -34,8 +39,9 @@ Item {
     var next = {}
     sites.forEach(function(s) { if (s.icon_file) next[s.id] = s.icon_file; else if (icons[s.id]) next[s.id] = icons[s.id] })
     icons = next
-    cursor = Math.min(cursor, Math.max(0, sites.length - 1))
+    if (cursor >= 0) Qt.callLater(selection.showCurrent)
     loaded = true
+    takeSite()
     sites.forEach(fetchIcon)
   }
   function reload() { svc.request("sites.list", null, function(r, err) { if (err) panel.notify(err.message); else apply(r) }) }
@@ -73,12 +79,48 @@ Item {
       if (s) check(s)
     })
   }
+  property var removedSite: null
+  property bool changing: false
   function del(s) {
-    if (!s) return
+    if (!s || changing) return
+    var index = sites.findIndex(function(item) { return item.id === s.id })
+    if (index < 0) return
+    changing = true
     svc.request("sites.remove", { id: s.id }, function(r, err) {
+      changing = false
       reply(r, err)
-      if (!err) panel.notify(MihomoI18n.t("siteRemoved").arg(s.name))
+      if (!err) { removedSite = { site: s, index: index }; undoTimer.restart() }
     })
+  }
+  Timer { id: undoTimer; interval: 10000; onTriggered: root.removedSite = null }
+  function undoDelete() {
+    if (!removedSite || changing) return
+    changing = true
+    undoTimer.stop()
+    var s = removedSite.site
+    svc.request("sites.save", { name: s.name, url: s.url, icon: s.icon || null }, function(r, err) {
+      if (err || !r) {
+        changing = false
+        panel.notify(err ? err.message : MihomoI18n.t("loadFailed"))
+        return
+      }
+      var ids = r.sites.map(function(item) { return item.id }).filter(function(id) { return id !== r.saved })
+      ids.splice(removedSite.index, 0, r.saved)
+      removedSite = null
+      apply(r)
+      selection.select(shown.findIndex(function(item) { return item.id === r.saved }))
+      svc.request("sites.order", { ids: ids }, function(result, e) { changing = false; reply(result, e) })
+    })
+  }
+  function takeSite() {
+    if (!loaded || !panel.siteId) return
+    selection.select(shown.findIndex(function(item) { return item.id === panel.siteId }))
+    panel.siteId = ""
+  }
+  Connections {
+    target: root.panel
+    ignoreUnknownSignals: true
+    function onSiteIdChanged() { root.takeSite() }
   }
   function order(ids) { svc.request("sites.order", { ids: ids }, reply) }
   // Keyboard reordering works in the user's own order only.
@@ -86,13 +128,12 @@ Item {
     if (sort !== "custom" || !current) return
     var id = current.id
     var ids = SiteModels.moved(sites, id, step)
-    cursor = ids.indexOf(id)
     order(ids)
   }
   function dropAt(from, to) {
     if (sort !== "custom" || to < 0 || from === to || !shown[from]) return
     var ids = SiteModels.moved(sites, shown[from].id, to - from)
-    cursor = to
+    selection.select(from)
     order(ids)
   }
   function addDefaults() { svc.request("sites.defaults", null, reply) }
@@ -156,7 +197,8 @@ Item {
   function activate() { check(current) }
   function remove() { del(current) }
   function textKey(t) {
-    if (t === "t") checkAll()
+    if (t === "u") undoDelete()
+    else if (t === "t") checkAll()
     else if (t === "n" || t === "a") add()
     else if (t === "e") edit(current)
     else if (t === "r") routeSite(current)
@@ -221,7 +263,7 @@ Item {
         objectName: "sitesSort"
         model: [{ key: "custom", label: MihomoI18n.t("sitesSortCustom") }, { key: "delay", label: MihomoI18n.t("sitesSortDelay") }, { key: "name", label: MihomoI18n.t("sitesSortName") }]
         current: root.sort
-        onPicked: function(key) { root.sort = key; root.cursor = 0 }
+        onPicked: function(key) { root.sort = key }
       }
       Row {
         anchors.right: parent.right
@@ -246,7 +288,7 @@ Item {
     objectName: "sitesGrid"
     anchors.top: head.bottom; anchors.topMargin: Style.space(12)
     anchors.left: parent.left; anchors.right: parent.right
-    anchors.bottom: keys.top; anchors.bottomMargin: Style.space(10)
+    anchors.bottom: undoRow.top; anchors.bottomMargin: Style.space(10)
     readonly property int columns: Math.max(1, Math.floor(width / Style.space(250)))
     readonly property int gap: Style.space(10)
     visible: root.sites.length > 0
@@ -313,10 +355,24 @@ Item {
   }
 
   Row {
+    id: undoRow
+    visible: !!root.removedSite
+    anchors.bottom: keys.top
+    height: visible ? undoButton.height + Style.space(8) : 0
+    spacing: Style.space(10)
+    Txt {
+      height: undoButton.height
+      width: Math.min(implicitWidth, root.width - undoButton.width - parent.spacing)
+      text: root.removedSite ? MihomoI18n.t("siteRemoved").arg(root.removedSite.site.name) : ""
+    }
+    Btn { id: undoButton; keyHint: "U"; text: MihomoI18n.t("undoSite"); enabled: !root.changing; onClicked: root.undoDelete() }
+  }
+
+  Row {
     id: keys
     anchors.left: parent.left; anchors.bottom: parent.bottom
     spacing: Style.space(14)
-    visible: root.sites.length > 0
+    visible: !root.panel.large && root.sites.length > 0
     height: visible ? implicitHeight : 0
     KeyHint { key: "←↑↓→"; label: MihomoI18n.t("keySelect") }
     KeyHint { key: "Enter"; label: MihomoI18n.t("keyCheck") }

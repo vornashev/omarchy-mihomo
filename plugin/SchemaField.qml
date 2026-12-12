@@ -14,6 +14,7 @@ Column {
       kind: "string"
     })
   property string label: MihomoI18n.t("nodeField_" + field.key) === "nodeField_" + field.key ? field.key : MihomoI18n.t("nodeField_" + field.key)
+  property string help: ""
   property bool compact: false
   property var value
   property var context: ({})
@@ -102,6 +103,8 @@ Column {
       onClicked: root.expanded = !root.expanded
     }
     Txt {
+      HoverHandler { id: labelHover }
+      Hint { visible: labelHover.hovered; text: "YAML · " + root.field.key }
       text: root.label + (root.field.required && !root.compact ? " *" : "")
       width: parent.width - Style.space(root.complex ? 120 : 90)
       anchors.verticalCenter: parent.verticalCenter
@@ -136,6 +139,14 @@ Column {
     sourceComponent: root.scalarList ? stringInput : root.inlineList ? inlineListInput : root.field.kind === "boolean" ? boolInput : root.field.kind === "object" ? objectInput : root.field.kind === "list" ? listInput : root.field.kind === "map" ? mapInput : root.options.length ? choiceInput : root.field.multiline || root.field.kind === "json" ? multilineInput : stringInput
   }
   Txt {
+    visible: root.help !== ""
+    width: parent.width
+    wrapMode: Text.Wrap
+    text: root.help
+    dim: true
+    font.pixelSize: Style.font.bodySmall
+  }
+  Txt {
     visible: root.errorText !== ""
     text: root.errorText
     width: parent.width
@@ -150,6 +161,7 @@ Column {
       width: parent.width
       text: root.present ? Array.prototype.join.call(root.value, ", ") : ""
       placeholder: MihomoI18n.t("nodeDefault")
+      invalid: !!root.errorText
       input.objectName: "proxy-input-" + root.field.key
       input.onTextEdited: {
         var values = text.split(",").map(function (v) {
@@ -178,6 +190,7 @@ Column {
       placeholder: MihomoI18n.t("nodeDefault")
       input.echoMode: root.field.secret && !root.reveal ? TextInput.Password : TextInput.Normal
       input.selectByMouse: true
+      invalid: !!root.errorText
       input.objectName: "proxy-input-" + root.field.key
       input.onTextEdited: {
         if (text === "") {

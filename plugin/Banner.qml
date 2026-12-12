@@ -29,13 +29,27 @@ Rectangle {
       anchors.verticalCenter: parent.verticalCenter
       width: parent.width - ic.width - (act.visible ? act.width + Style.space(8) : 0) - Style.space(8)
       text: root.text
-      color: root.tone === "info" ? Util.alpha(Commons.Color.popups.text, 0.68) : root.toneColor
+      color: root.tone === "info" ? Tone.dim : root.toneColor
       font.pixelSize: Style.font.body
       wrapMode: Text.Wrap
       maximumLineCount: 3
     }
     Txt {
       id: act
+      activeFocusOnTab: true
+      Accessible.role: Accessible.Button
+      Accessible.name: text
+      Accessible.onPressAction: root.actionClicked()
+      Keys.onReturnPressed: root.actionClicked()
+      Keys.onSpacePressed: root.actionClicked()
+      Rectangle {
+        anchors.fill: parent
+        anchors.margins: -Style.space(3)
+        visible: act.activeFocus
+        color: "transparent"
+        border.color: Tone.focusRing
+        radius: Style.cornerRadius
+      }
       visible: root.action !== ""
       anchors.verticalCenter: parent.verticalCenter
       text: root.action; color: root.toneColor; bold: true; font.underline: true; font.pixelSize: Style.font.body

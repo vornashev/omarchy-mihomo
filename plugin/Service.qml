@@ -115,6 +115,12 @@ Item {
   property var automation: null
   // Latest notices by key; the popup opened from a notification reads them.
   property var notices: ({})
+  // Ordered notice history (newest first) for the in-panel inbox.
+  property var noticeList: []
+  property int unreadNotices: 0
+  property real noticesSeenAt: 0
+  property real muteClock: Date.now()
+  readonly property bool noticesMuted: !!automation && Notices.isMuted(automation.notify, muteClock)
   // The panel shows this notice right now; no toast for it.
   property string noticeOnScreen: ""
   readonly property string watching: panelVisible ? noticeOnScreen : ""
@@ -123,6 +129,13 @@ Item {
   Component.onDestruction: Toasts.watch(watched, "")
   signal noticeArrived(var notice)
 
+  Timer {
+    interval: 60000
+    running: !!(root.automation && root.automation.notify && root.automation.notify.muted_until > 0)
+    repeat: true
+    onTriggered: root.muteClock = Date.now()
+  }
+
   function loadAutofix() {
     request("autofix.list", null, function(r) {
       if (!r) return
@@ -130,7 +143,74 @@ Item {
       for (var i = 0; i < r.length; i++) next[r[i].host] = r[i]
       root.fixes = next
     }, true)
-    request("automation.get", null, function(r) { if (r) root.automation = r }, true)
+    request("automation.get", null, function(r) {
+      if (r) {
+        root.muteClock = Date.now()
+        root.automation = r
+      }
+    }, true)
+    loadNotices()
+  }
+
+  property string noticesError: ""
+  property bool noticesLoading: false
+  property int noticesRequest: 0
+  function loadNotices() {
+    var serial = ++noticesRequest
+    noticesLoading = true
+    request("notices.list", null, function(r, err) {
+      if (serial !== root.noticesRequest) return
+      root.noticesLoading = false
+      root.noticesError = err ? err.message : (!r ? MihomoI18n.t("loadFailed") : "")
+      if (!r) return
+      var items = Array.isArray(r.items) ? r.items : []
+      root.noticeList = items
+      root.unreadNotices = r.unread || 0
+      root.noticesSeenAt = r.seen_at || 0
+      var map = Object.assign({}, root.notices)
+      for (var i = 0; i < items.length; i++) map[items[i].key] = items[i]
+      root.notices = map
+    }, true)
+  }
+
+  function markNoticesSeen() {
+    request("notices.mark_seen", null, function(r) {
+      if (!r) return
+      root.unreadNotices = 0
+      root.noticesSeenAt = r.seen_at || Date.now()
+    }, true)
+  }
+
+  function clearNotices(done) {
+    request("notices.clear", null, function(r, err) {
+      if (!err) {
+        root.noticesRequest++
+        root.noticesLoading = false
+        root.noticesError = ""
+        root.noticeList = []
+        root.unreadNotices = 0
+        root.noticesSeenAt = Date.now()
+      }
+      if (done) done(err)
+    })
+  }
+
+  function muteNotices(params, callback) {
+    request("notices.mute", params, function(r, err) {
+      if (!err && r) {
+        root.muteClock = Date.now()
+        root.automation = r
+      }
+      if (callback) callback(r, err)
+    }, true)
+  }
+
+  // Short transient desktop confirmation for actions triggered from a toast button.
+  function quickToast(title, body, glyph) {
+    var cmd = ["omarchy-notification-send", "--app-name", "Mihomo", "-u", "low", "--transient", "-t", "3500"]
+    if (glyph) cmd.push("-g", glyph)
+    cmd.push(title, body || "")
+    Quickshell.execDetached(cmd)
   }
 
   function setFix(fix) {
@@ -142,23 +222,35 @@ Item {
 
   // Notices the plugin raises itself (saved rule, unknown window).
   function raise(key, kind, urgency, data) {
-    handleNotice({ key: key, kind: kind, urgency: urgency, data: data, at: Date.now() })
+    handleNotice({ key: key, kind: kind, urgency: urgency, data: data, at: Date.now(), silent: false })
+  }
+
+  function toastCommand(n, text, replace) {
+    return Notices.command(n, text, replace, Icons, MihomoI18n.t)
   }
 
   function handleNotice(n) {
     var next = Object.assign({}, notices)
     next[n.key] = n
     notices = next
+    var list = noticeList.filter(function(x) { return x.key !== n.key })
+    list.unshift(n)
+    if (list.length > 50) list = list.slice(0, 50)
+    noticeList = list
+    if (n.at > noticesSeenAt && !Toasts.onScreen("__inbox__") && !Toasts.onScreen(n.key)) {
+      var u = 0
+      for (var i = 0; i < list.length; i++) if (list[i].at > noticesSeenAt) u++
+      unreadNotices = u
+    }
     noticeArrived(n)
+    if (n.silent) return
     if (!Toasts.claim("notice:" + n.key + "@" + n.at) || Toasts.onScreen(n.key)) return
     var text = Notices.text(n, MihomoI18n.t, root.clock)
     if (!text) return
     var replace = Toasts.ids[n.key] || 0
     toastProc.createObject(root, {
       key: n.key,
-      command: ["omarchy-notification-send", "--app-name", "Mihomo", "-u", n.urgency, "-r", String(replace), "-p",
-        text.title, text.body + (text.click ? "\n" + text.click : ""),
-        "--exec", "omarchy-shell", "-q", "vornashev.omarchy-mihomo", "openNotice", n.key]
+      command: toastCommand(n, text, replace)
     })
   }
 
@@ -289,8 +381,12 @@ Item {
       } else if (msg.event === "profiles") {
         // The panel is usually closed while the editor is in front.
         var p = msg.data
-        if (Toasts.claim("profile:" + JSON.stringify(p))) Quickshell.execDetached(["notify-send", "-a", "Mihomo", "-u", p.error ? "critical" : "normal",
-          p.error ? MihomoI18n.t("profileSaveFailed").arg(p.name) : MihomoI18n.t("profileSaved").arg(p.name), p.error || ""])
+        if (Toasts.claim("profile:" + JSON.stringify(p))) {
+          var pcmd = ["omarchy-notification-send", "--app-name", "Mihomo", "-u", p.error ? "critical" : "normal"]
+          if (!p.error) pcmd.push("--transient", "-t", "4000")
+          pcmd.push(p.error ? MihomoI18n.t("profileSaveFailed").arg(p.name) : MihomoI18n.t("profileSaved").arg(p.name), p.error || "")
+          Quickshell.execDetached(pcmd)
+        }
         root.profileSaved(p)
       }
       else if (msg.event === "autofix") root.setFix(msg.data)
@@ -338,6 +434,8 @@ Item {
         root.problemCounts = { "new": 0, "visible": 0, "hidden": 0 }
         root.logLines = []
         root.automation = null
+        root.noticeList = []
+        root.unreadNotices = 0
         root.traffic = { up: 0, down: 0 }
         retry.start()
       }

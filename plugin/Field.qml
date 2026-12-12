@@ -8,6 +8,8 @@ Rectangle {
   property alias text: input.text
   property alias input: input
   property string placeholder: ""
+  property bool dirty: false
+  property bool invalid: false
   property string icon: ""
   signal accepted()
   signal escaped()
@@ -15,8 +17,8 @@ Rectangle {
   implicitHeight: Style.space(28)
   radius: Style.cornerRadius
   color: Util.alpha(Commons.Color.popups.text, 0.04)
-  border.width: 1
-  border.color: input.activeFocus ? Util.alpha(Commons.Color.accent, 0.8) : Util.alpha(Commons.Color.popups.text, 0.15)
+  border.width: input.activeFocus ? 2 : 1
+  border.color: invalid ? Commons.Color.urgent : input.activeFocus || dirty ? Tone.focusRing : Tone.outline
 
   Txt {
     id: ic

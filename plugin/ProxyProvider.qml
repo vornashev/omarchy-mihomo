@@ -315,7 +315,7 @@ Item {
           kind: "string"
         }
       ]
-      SchemaField {
+      ProviderField {
         required property var modelData
         width: parent.width
         field: modelData

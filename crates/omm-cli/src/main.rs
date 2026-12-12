@@ -2,6 +2,7 @@
 
 #[cfg_attr(target_os = "macos", path = "fix_macos.rs")]
 mod fix;
+mod native_host;
 #[cfg_attr(target_os = "macos", path = "system_macos.rs")]
 mod system;
 
@@ -114,6 +115,32 @@ enum Cmd {
     /// Open the rule editor for the focused window's program (bind it to a
     /// key: `bindd = SUPER ALT, P, Mihomo rule for window, exec, omm rule-for-window`).
     RuleForWindow,
+    /// Manage the browser extension Native Messaging host.
+    #[command(subcommand)]
+    Browser(BrowserCmd),
+    /// Run as a browser Native Messaging host on stdin/stdout.
+    #[command(hide = true)]
+    NativeHost {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        _args: Vec<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum BrowserCmd {
+    /// Install Native Messaging host manifests for Chromium and Firefox.
+    Install {
+        /// Chromium extension ID(s) from chrome://extensions.
+        #[arg(long = "chrome-id")]
+        chrome_id: Vec<String>,
+        /// Create host directories even for browsers not currently detected.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Remove installed Native Messaging host manifests and wrapper script.
+    Uninstall,
+    /// Show which browsers have the Native Messaging host installed.
+    Status,
 }
 
 #[derive(Debug, Subcommand)]
@@ -407,6 +434,14 @@ fn run(cli: Cli) -> Result<()> {
                 std::process::exit(1);
             }
             return Ok(());
+        }
+        Some(Cmd::NativeHost { .. }) => return native_host::run(&cli.socket),
+        Some(Cmd::Browser(b)) => {
+            return match b {
+                BrowserCmd::Install { chrome_id, all } => native_host::install(chrome_id, *all),
+                BrowserCmd::Uninstall => native_host::uninstall(),
+                BrowserCmd::Status => native_host::status(),
+            };
         }
         _ => {}
     }
@@ -710,7 +745,13 @@ fn run(cli: Cli) -> Result<()> {
                 out.flush()?;
             }
         }
-        Cmd::Core(_) | Cmd::Doctor | Cmd::Fix { .. } | Cmd::Migrate(_) | Cmd::RuleForWindow => unreachable!("handled above"),
+        Cmd::Core(_)
+        | Cmd::Doctor
+        | Cmd::Fix { .. }
+        | Cmd::Migrate(_)
+        | Cmd::RuleForWindow
+        | Cmd::Browser(_)
+        | Cmd::NativeHost { .. } => unreachable!("handled above"),
         Cmd::Call { method, params } => {
             let params = match params {
                 Some(p) => serde_json::from_str(&p).context("params must be JSON")?,
