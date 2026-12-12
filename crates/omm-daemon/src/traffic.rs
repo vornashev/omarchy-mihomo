@@ -917,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    fn unnamed_connections_get_an_owner() {
+    fn unnamed_connections_use_socket_owner_when_available() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("net")).unwrap();
         // Port 0xC1A6 = 49574, owned by root (uid 0).
@@ -929,7 +929,9 @@ mod tests {
         s.ingest(&[c.clone()], T0);
         c.download = 9000;
         s.ingest(&[c], T0 + 2000);
-        assert_eq!(s.pending.keys().next().unwrap().app, ROOT_APP);
+        // macOS has no procfs lookup. An unknown owner must stay unattributed.
+        let expected = if cfg!(target_os = "macos") { "" } else { ROOT_APP };
+        assert_eq!(s.pending.keys().next().unwrap().app, expected);
     }
 
     #[test]
