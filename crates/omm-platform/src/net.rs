@@ -6,10 +6,13 @@
 pub fn slept_ms() -> i64 {
     // The first clock keeps running while suspended, the second stops.
     #[cfg(target_os = "macos")]
-    let (with, without) = (libc::CLOCK_MONOTONIC, libc::CLOCK_UPTIME_RAW);
+    // Use the same raw timebase for continuous time and awake time.
+    let (with, without) = (libc::CLOCK_MONOTONIC_RAW, libc::CLOCK_UPTIME_RAW);
     #[cfg(not(target_os = "macos"))]
     let (with, without) = (libc::CLOCK_BOOTTIME, libc::CLOCK_MONOTONIC);
-    clock_ms(with) - clock_ms(without)
+    // The second read can cross a millisecond boundary even before the
+    // machine has ever slept. Scheduling delays cannot count as negative sleep.
+    (clock_ms(with) - clock_ms(without)).max(0)
 }
 
 // `time_t` and `c_long` are i64 on the 64-bit targets we build, not everywhere.
