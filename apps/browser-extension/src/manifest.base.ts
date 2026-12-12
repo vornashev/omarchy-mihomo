@@ -11,7 +11,7 @@ export function buildManifest(target: BrowserTarget): Record<string, unknown> {
   const base: Record<string, unknown> = {
     manifest_version: 3,
     name: 'Omarchy Mihomo',
-    version: '0.2.0',
+    version: '0.3.0',
     description:
       'Monitor failed browser requests, test all mihomo proxies for a domain, and manage routing rules & profiles.',
     icons: {

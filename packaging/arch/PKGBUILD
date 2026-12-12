@@ -2,7 +2,7 @@
 # Builds the latest commit. After `makepkg -si`, every user runs
 # `omarchy-mihomo-setup` once: services, the mihomo core and the bar widget.
 pkgname=omarchy-mihomo-git
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='mihomo for Omarchy: profiles, rules, autofix, traffic and DNS in the bar, backed by a daemon'
 arch=(x86_64 aarch64)

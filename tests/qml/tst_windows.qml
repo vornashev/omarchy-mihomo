@@ -18,7 +18,7 @@ Rectangle {
     property bool tun: true
     property int newProblems: 12
     property var traffic: ({ down: 6553, up: 1024 })
-    property var status: ({ daemon_version: "0.2.0", core: { version: "v1.19.33", mixed_port: 7897, tun_stack: "gVisor" } })
+    property var status: ({ daemon_version: "0.3.0", core: { version: "v1.19.33", mixed_port: 7897, tun_stack: "gVisor" } })
     property var issues: []
     property string configError: ""
     property var problemCounts: ({ visible: 487 })
@@ -375,7 +375,7 @@ Rectangle {
     function test_title_apply_and_footer_version() {
       mouseClick(findChild(titleBar, "titleApply"))
       compare(service.calls[service.calls.length - 1].method, "config.apply")
-      compare(findChild(footer, "footerVersion").text, "omarchy-mihomo 0.2.0")
+      compare(findChild(footer, "footerVersion").text, "omarchy-mihomo 0.3.0")
     }
   }
 }

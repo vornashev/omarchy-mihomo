@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "vornashev.omarchy-mihomo",
   "name": "Mihomo",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "vornashev",
   "license": "MIT",
   "description": "mihomo for Omarchy: profiles and subscriptions, proxy and group editors, your own routing rules and rule sets, failed connections with autofix, traffic statistics, node latency history, DNS, notifications and core updates. Backed by the omarchy-mihomod daemon.",
