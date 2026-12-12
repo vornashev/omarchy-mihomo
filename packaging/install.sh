@@ -25,7 +25,7 @@
 #   --release      install verified Linux release assets for the widget
 #   --release-status  report install, update or start without changing anything
 #   --yes          do not ask; skip steps that need sudo (setcap)
-#   --setcap       grant TUN capabilities without asking (uses sudo)
+#   --setcap       grant TUN capabilities and Meta DNS permissions (uses sudo)
 #   --no-plugin    leave the bar alone
 #   --upgrade-core reinstall the core binary even if present
 #   --uninstall    stop and remove everything except data (add --purge for data)
@@ -117,6 +117,9 @@ fi
 if [[ $uninstall == 1 ]]; then
   say "stopping services"
   systemctl --user disable --now omarchy-mihomo-core.service omarchy-mihomod.service 2>/dev/null || true
+  helper="$repo/packaging/tun-dns.sh"
+  [[ $packaged == 0 ]] || helper="$share/packaging/tun-dns.sh"
+  bash "$helper" remove
   rm -f "$unit_dir/omarchy-mihomo-core.service" "$unit_dir/omarchy-mihomod.service"
   systemctl --user daemon-reload
   # The package's own files go with pacman -R.
@@ -205,11 +208,17 @@ has_tun_caps() {
   [[ $caps == *cap_net_admin* && $caps == *cap_net_raw* && $caps == *cap_net_bind_service* ]]
 }
 
-if [[ $release != --release ]] && ! has_tun_caps "$core_bin"; then
-  if [[ $setcap == yes ]] || ask "TUN needs capabilities on $core_bin (sudo setcap). Grant now?"; then
-    "$omm" core setcap
+needs_tun_setup() {
+  has_tun_caps "$core_bin" || return 0
+  [[ -x /usr/bin/resolvectl ]] && systemctl is-active --quiet systemd-resolved.service &&
+    [[ ! -x ${core_bin%/*}/dns-bin/resolvectl || ! -f $unit_dir/omarchy-mihomo-core.service.d/50-meta-dns.conf ]]
+}
+
+if [[ $release != --release ]] && needs_tun_setup; then
+  if [[ $setcap == yes ]] || ask "Grant TUN capabilities and passwordless Meta DNS commands on systemd-resolved (sudo)?"; then
+    "$omm" fix setcap
   else
-    warn "TUN will not work until you run: omm core setcap"
+    warn "To finish TUN setup, run: omm fix setcap"
   fi
 fi
 

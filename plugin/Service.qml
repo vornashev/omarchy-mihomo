@@ -72,9 +72,14 @@ Item {
   function runFix(fix) {
     if (fix.privileged) {
       // A source install lives in ~/.local/bin, a package in the PATH.
-      var omm = 'omm="$HOME/.local/bin/omm"; [[ -x $omm ]] || omm=omm; "$omm"'
+      var findOmm = 'omm="$HOME/.local/bin/omm"; [[ -x $omm ]] || omm=omm; '
       var args = fix.id === "migrate_cvr" ? "migrate cvr" : "fix " + fix.id
-      Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", omm + " " + args])
+      var command = '"$omm" ' + args
+      if (fix.id === "setcap") {
+        var setup = '"$HOME/.config/omarchy/plugins/vornashev.omarchy-mihomo/packaging/tun-dns.sh"'
+        command = 'setup=' + setup + '; if [[ -f $setup ]]; then bash "$setup" panel "$omm"; else ' + command + '; fi'
+      }
+      Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", findOmm + command])
       return
     }
     setFixing(fix.id, true)

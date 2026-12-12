@@ -17,6 +17,8 @@ jobs:
         run: |
           shopt -s globstar
           bash -n packaging/**/*.sh scripts/*.sh tests/*.sh
+      - name: Check Linux TUN DNS permissions
+        run: bash tests/tun-dns.sh
       - name: Version sync check
         run: |
           cargo_v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

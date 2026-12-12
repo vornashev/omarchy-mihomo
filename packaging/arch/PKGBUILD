@@ -8,7 +8,7 @@ pkgdesc='mihomo for Omarchy: profiles, rules, autofix, traffic and DNS in the ba
 arch=(x86_64 aarch64)
 url='https://github.com/vornashev/omarchy-mihomo'
 license=(MIT)
-depends=(gcc-libs glibc libcap systemd iproute2)
+depends=(gcc-libs glibc libcap systemd iproute2 sudo)
 makedepends=(cargo cmake git)
 optdepends=('omarchy: the bar widget and its settings'
             'glib2: desktop system proxy support (gsettings)'
@@ -59,6 +59,7 @@ package() {
   # The core stays per user in ~/.local/lib: it carries TUN capabilities.
   install -Dm644 packaging/systemd/omarchy-mihomo-core.service "$pkgdir/usr/lib/systemd/user/omarchy-mihomo-core.service"
 
+  install -Dm644 packaging/tun-dns.sh "$pkgdir/usr/share/omarchy-mihomo/packaging/tun-dns.sh"
   install -Dm644 manifest.json "$pkgdir/usr/share/omarchy-mihomo/manifest.json"
   cp -r --no-preserve=ownership plugin "$pkgdir/usr/share/omarchy-mihomo/plugin"
   find "$pkgdir/usr/share/omarchy-mihomo" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +

@@ -1,7 +1,7 @@
 post_install() {
   echo '==> As your user (not root), run once:  omarchy-mihomo-setup'
   echo '    It starts the services, fetches the mihomo core, asks sudo to give it'
-  echo '    TUN capabilities and adds the Mihomo widget to the bar.'
+  echo '    TUN and Meta DNS permissions, and adds the Mihomo widget to the bar.'
 }
 
 post_upgrade() {
@@ -14,5 +14,6 @@ pre_remove() {
   echo '==> Per-user parts stay after removal unless you ran  omarchy-mihomo-setup --uninstall  first:'
   echo '    the widget link ~/.config/omarchy/plugins/vornashev.omarchy-mihomo, the core in'
   echo '    ~/.local/lib/omarchy-mihomo and your data in ~/.local/share/omarchy-mihomo.'
+  echo '    A TUN DNS rule may also remain in /etc/sudoers.d/99-omm-meta-dns-<uid>.'
   echo '    Stop the services with:  systemctl --user disable --now omarchy-mihomod omarchy-mihomo-core'
 }
